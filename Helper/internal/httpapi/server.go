@@ -288,14 +288,15 @@ func (s *Server) guard(requireBearer bool, next func(http.ResponseWriter, *http.
 }
 
 // mirrorDenies reports a write the archive does not accept.
-// Discard, folder rescan, focus, and pairing stay available.
+// Discard, folder rescan, a folder rename the Mac already did, focus, and pairing stay available.
+// The rename route only updates catalog paths. It does not move the directory.
 func mirrorDenies(method, path string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead:
 		return false
 	}
 	switch path {
-	case "/v1/folders/rescan", "/v1/folders/rescan-page", "/v1/focus", "/v1/pair/claim":
+	case "/v1/folders/rescan", "/v1/folders/rescan-page", "/v1/folders/rename", "/v1/focus", "/v1/pair/claim":
 		return false
 	}
 	if strings.HasSuffix(path, "/to-removed") {

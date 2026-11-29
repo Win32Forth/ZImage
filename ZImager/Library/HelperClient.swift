@@ -1135,6 +1135,10 @@ final class HelperClient {
                 let count = (try? JSONDecoder().decode(Reply.self, from: response.body))?.renamed ?? 0
                 return .updated(count)
             }
+            // A mirror helper that still refuses this route. The caller lists the parent instead.
+            if response.status == 403 {
+                return .unsupported
+            }
             if response.status == 404 {
                 struct ErrBody: Decodable { var error: String? }
                 if (try? JSONDecoder().decode(ErrBody.self, from: response.body))?.error == "missing" {

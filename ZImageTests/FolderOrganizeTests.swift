@@ -85,7 +85,7 @@ final class FolderOrganizeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: placed), bytes)
     }
 
-    func testAPhotoAlreadyInItsDayFolderStaysEligibleForConfidence() {
+    func testAPhotoAlreadyInItsDayFolderStaysEligibleForConfidence() throws {
         let day = FolderOrganize.Day(year: 2024, month: 6, day: 15)
         XCTAssertTrue(FolderOrganize.alreadyPlaced(path: "Photos/2024/2024-06-15/a.jpg", day: day))
         XCTAssertTrue(FolderOrganize.alreadyPlaced(path: "Photos/2024/2024-06-15/event/a.jpg", day: day))
@@ -93,6 +93,9 @@ final class FolderOrganizeTests: XCTestCase {
         XCTAssertFalse(FolderOrganize.alreadyPlaced(path: "Photos/2024/a.jpg", day: day))
         XCTAssertFalse(FolderOrganize.alreadyPlaced(path: "Photos/2024/2024-06-16/a.jpg", day: day))
         XCTAssertFalse(FolderOrganize.alreadyPlaced(path: "Photos/2024/2024-06-15-extra/a.jpg", day: day))
+        XCTAssertTrue(FolderOrganize.alreadyPlaced(path: "Photos/1999/1999-05-23 My biker event/a.jpg", day: FolderOrganize.Day(year: 1999, month: 5, day: 23)))
+        XCTAssertTrue(FolderOrganize.alreadyPlaced(path: "Photos/1999/1999-05-23 My biker event/ride/a.jpg", day: FolderOrganize.Day(year: 1999, month: 5, day: 23)))
+        XCTAssertFalse(FolderOrganize.alreadyPlaced(path: "Photos/1999/1999-05-23-extra/a.jpg", day: FolderOrganize.Day(year: 1999, month: 5, day: 23)))
         let lines = [
             "DateTimeOriginal 2020:01:01 00:00:00",
             "DateTimeDigitized 2024:06:15 08:00:00",
@@ -119,6 +122,43 @@ final class FolderOrganizeTests: XCTestCase {
             FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 2, confirmed: 1, pages: 3, confidenceMissed: true),
             "Organized 3 pages, 2 photos. 1 catalog confidence was set to 1.00. Catalog confidence was not stored. 2 stayed."
         )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 2, confirmed: 2, shared: 1),
+            "Organized the first page, 2 photos. 2 catalog confidence values were set to 1.00. 2 stayed. 1 photo has two folders for its date."
+        )
+        let biker = FolderOrganize.Day(year: 1999, month: 5, day: 23)
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23 My biker event"]),
+            .folder("Photos/1999/1999-05-23 My biker event")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23"]),
+            .folder("Photos/1999/1999-05-23")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: []),
+            .folder("Photos/1999/1999-05-23")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23 Morning", "1999-05-23 Evening"]),
+            .ambiguous
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23", "1999-05-23 My biker event"]),
+            .ambiguous
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23-extra", "1998-01-01"]),
+            .folder("Photos/1999/1999-05-23")
+        )
+        XCTAssertFalse(FolderOrganize.matchesDay("1999-05-23 ", date: "1999-05-23"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-daynames-\(UUID().uuidString)", isDirectory: true)
+        let described = root.appendingPathComponent("Photos/1999/1999-05-23 My biker event", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: described, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: described.appendingPathComponent("a.jpg"))
+        XCTAssertEqual(FolderOrganize.childFolders(libraryRoot: root, year: 1999), .names(["1999-05-23 My biker event"]))
+        XCTAssertEqual(FolderOrganize.childFolders(libraryRoot: root, year: 2001), .names([]))
         XCTAssertEqual(
             FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 2, confirmed: 2),
             "Organized the first page, 2 photos. 2 catalog confidence values were set to 1.00. 2 stayed."

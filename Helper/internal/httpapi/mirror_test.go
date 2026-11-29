@@ -18,6 +18,9 @@ func TestMirrorDeniesEditsAndKeepsDiscard(t *testing.T) {
 	if mirrorDenies(http.MethodPost, "/v1/folders/rescan-page") {
 		t.Fatal("page rescan was refused")
 	}
+	if mirrorDenies(http.MethodPost, "/v1/folders/rename") {
+		t.Fatal("folder rename was refused")
+	}
 	if mirrorDenies(http.MethodPost, "/v1/focus") {
 		t.Fatal("focus was refused")
 	}

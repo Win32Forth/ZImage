@@ -1085,6 +1085,13 @@ extension LibraryBrowser {
                 pump.failure = (head.to as NSString).lastPathComponent
                 return
             case .applied, .dropped:
+                // Record the catalog name before the op leaves the list, so a retry can finish it.
+                // A folder already at the new name takes this path too.
+                if let client, head.kind == MirrorQueue.folder,
+                   outcome == .applied || (outcome == .dropped && !step.sourceExists) {
+                    await followMirroredFolder(head, client: client, generation: generation)
+                    if generation != mirrorGeneration { return }
+                }
                 let wrote: Bool
                 do {
                     wrote = try await Task.detached(priority: .utility) {
@@ -1098,17 +1105,25 @@ extension LibraryBrowser {
                 if !wrote { return }
                 if outcome == .applied {
                     pump.renamed += 1
-                    if let client {
-                        if head.kind == MirrorQueue.file {
-                            _ = await rescanCopiedPaths([head.from, head.to], client: client, generation: generation)
-                        } else {
-                            for folder in MirrorQueue.rescanFolders(head) {
-                                let continued = await rescanCopiedFolder(folder, client: client, generation: generation)
-                                if !continued { break }
-                            }
-                        }
+                    if let client, head.kind == MirrorQueue.file {
+                        _ = await rescanCopiedPaths([head.from, head.to], client: client, generation: generation)
                     }
                 }
+            }
+        }
+    }
+
+    /// The mirror directory is already named `to`. The catalog rename keeps each photo's id.
+    /// A helper that still refuses that route lists the parent folders instead.
+    private func followMirroredFolder(_ op: MirrorQueue.Op, client: HelperClient, generation: Int) async {
+        if generation != mirrorGeneration { return }
+        switch MirrorFolderFollow.after(await client.renameFolder(from: op.from, to: op.to)) {
+        case .kept, .left:
+            return
+        case .rescanParents:
+            for folder in MirrorQueue.rescanFolders(op) {
+                let continued = await rescanCopiedFolder(folder, client: client, generation: generation)
+                if !continued { break }
             }
         }
     }

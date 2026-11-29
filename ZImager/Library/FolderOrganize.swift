@@ -4,8 +4,9 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// One page of a Server folder. Undated stills go to `Photos/_Review`.
-/// A catalog date, DateTimeOriginal, DateTimeDigitized, or DateTime goes to `Photos/YYYY/YYYY-MM-DD`.
-/// A same-size neighbor, or a renamed collision, leaves a preview JPEG in `Photos/_Duplicates`.
+/// A catalog date, DateTimeOriginal, DateTimeDigitized, or DateTime goes to the one folder for that day.
+/// That folder is `Photos/YYYY/YYYY-MM-DD`, or `YYYY-MM-DD` followed by a space and a short description.
+/// Two folders for the same day leave the photo where it is. A same-size neighbor, or a renamed collision, leaves a preview JPEG in `Photos/_Duplicates`.
 nonisolated enum FolderOrganize {
     static let reviewFolder = "Photos/_Review"
     static let duplicatesFolder = "Photos/_Duplicates"
@@ -19,6 +20,22 @@ nonisolated enum FolderOrganize {
         var folder: String {
             String(format: "Photos/%04d/%04d-%02d-%02d", year, year, month, day)
         }
+
+        var dateName: String {
+            String(format: "%04d-%02d-%02d", year, month, day)
+        }
+    }
+
+    /// One dated folder, or two folders that share the day.
+    enum DatedFolder: Equatable, Sendable {
+        case folder(String)
+        case ambiguous
+    }
+
+    /// Names read from `Photos/YYYY`. An unreadable year is separate from a year that is not there yet.
+    enum YearFolders: Equatable, Sendable {
+        case names([String])
+        case unreadable
     }
 
     struct Neighbor: Equatable, Sendable {
@@ -40,9 +57,58 @@ nonisolated enum FolderOrganize {
         day?.folder ?? reviewFolder
     }
 
-    /// The file already lives in Photos/YYYY/YYYY-MM-DD, or in a folder inside that day.
+    /// The folder Organize should use. No listed folder creates the plain day. Two matches stay put.
+    static func datedFolder(day: Day, childNames: [String]) -> DatedFolder {
+        let matches = childNames.filter { matchesDay($0, date: day.dateName) }
+        if matches.count > 1 { return .ambiguous }
+        if let name = matches.first {
+            return .folder("Photos/\(String(format: "%04d", day.year))/\(name)")
+        }
+        return .folder(day.folder)
+    }
+
+    /// Directories inside `Photos/YYYY`. A missing year is an empty list. A year that cannot be read is unreadable.
+    static func childFolders(libraryRoot: URL, year: Int) -> YearFolders {
+        let yearURL = libraryRoot.appending(path: String(format: "Photos/%04d", year))
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: yearURL.path, isDirectory: &isDir) else {
+            return .names([])
+        }
+        guard isDir.boolValue else { return .unreadable }
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: yearURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return .unreadable
+        }
+        var names: [String] = []
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { continue }
+            guard values?.isDirectory == true else { continue }
+            names.append(url.lastPathComponent)
+        }
+        return .names(names)
+    }
+
+    /// The file already lives in that day's folder, including one with a description, or in a folder inside it.
     static func alreadyPlaced(path: String, day: Day) -> Bool {
-        path.hasPrefix(day.folder + "/")
+        let prefix = String(format: "Photos/%04d/", day.year)
+        guard path.hasPrefix(prefix) else { return false }
+        let rest = path.dropFirst(prefix.count)
+        guard let slash = rest.firstIndex(of: "/") else { return false }
+        let name = String(rest[..<slash])
+        guard !rest[rest.index(after: slash)...].isEmpty else { return false }
+        return matchesDay(name, date: day.dateName)
+    }
+
+    /// The plain day, or that day, a space, and a description.
+    static func matchesDay(_ name: String, date: String) -> Bool {
+        if name == date { return true }
+        let marker = date + " "
+        guard name.hasPrefix(marker) else { return false }
+        return !name.dropFirst(marker.count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// DateTimeOriginal, then DateTimeDigitized, then DateTime, when that day is the folder day.
@@ -149,7 +215,8 @@ nonisolated enum FolderOrganize {
         stayed: Int,
         confirmed: Int = 0,
         pages: Int = 1,
-        confidenceMissed: Bool = false
+        confidenceMissed: Bool = false,
+        shared: Int = 0
     ) -> String {
         let done = reviewed + dated + stayed
         let photos = done == 1 ? "photo" : "photos"
@@ -174,6 +241,11 @@ nonisolated enum FolderOrganize {
         }
         if stayed > 0 {
             parts.append(stayed == 1 ? "1 stayed." : "\(stayed) stayed.")
+        }
+        if shared > 0 {
+            parts.append(shared == 1
+                ? "1 photo has two folders for its date."
+                : "\(shared) photos have two folders for their date.")
         }
         return parts.joined(separator: " ")
     }

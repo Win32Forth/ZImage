@@ -14,6 +14,30 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-11-29 — ZImager 1.9.2 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-1.9.2-macOS.dmg` and GitHub release v1.9.2.
+- Notes: The disk image is `Releases/ZImager-1.9.2-macOS.dmg`, sha256 `def66e3074ce7df0b960cf8688f0ae9dfb83a8b873eafc2c8f78e565c675b203`, 26651678 bytes. It contains `ZImager.app` and `README.txt`. The helper is inside the app. The image stays out of git. The text is `Releases/ZImager-1.9.2-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `a4877da3-81ea-4bca-ba79-4771d6f0e07d` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper.
+
+## 2026-11-29 — The open folder shows its previews first
+
+- Status: done
+- Scope: Server folder grid.
+- Notes: Opening a folder shows a preview that is already stored on the share, even when the catalog has not recorded it yet. A photo without one is reduced on this Mac and shown before the helper finishes storing it. The page on screen is filled while a cache walk or library walk is still running. The helper is unchanged.
+
+## 2026-11-28 — Organize uses a described day folder
+
+- Status: done
+- Scope: Server Organize.
+- Notes: Organize puts a dated photo in the one folder under `Photos/YYYY` whose name is `YYYY-MM-DD` or that date, a space, and a description. `1999-05-23 My biker event` receives photos dated 1999-05-23. A photo already in that folder stays. No such folder still creates `Photos/YYYY/YYYY-MM-DD`. Two folders for the same day leave the photo where it is. Set date still uses the helper's plain day path. The helper is unchanged.
+
+## 2026-11-28 — Mirror folder rename keeps catalog ids
+
+- Status: done
+- Scope: A folder rename on the main server, and the matching folder on the mirror.
+- Notes: Renaming a folder on the main also renames that folder on the mirror. `Photos/1999/1999-1-12` becomes `Photos/1999/1999-01-12` on both. The mirror helper accepts `POST /v1/folders/rename` and updates catalog paths. Asset ids stay, so edits stay with the photos. A mirror helper that still answers 403 lists the parent folder instead. Marketing version 1.9.2 is on the ZImager target. The test target stays 1.0. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` are both 1.9.2. This is not a disk image. The published image stays 1.9.1.
+
 ## 2026-11-27 — ZImager 1.9.1 disk image
 
 - Status: done

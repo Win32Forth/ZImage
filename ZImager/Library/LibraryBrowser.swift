@@ -943,6 +943,16 @@ final class LibraryBrowser {
     private var checkpointed: Set<String> = []
     /// Visible stills this session already tried to reduce. A new folder's rows are not in this set.
     private var previewTried: Set<String> = []
+    /// A preview JPEG already on screen, waiting to be stored in the catalog.
+    private struct PreviewStoreJob {
+        var asset: LibraryAsset
+        var facts: Data
+    }
+    /// Catalog stores for the page on screen. Reducing the next photo does not wait on these.
+    @ObservationIgnored private var previewStoreQueue: [PreviewStoreJob] = []
+    @ObservationIgnored private var previewStorePump: Task<Void, Never>?
+    /// Bumped when the helper changes, so a store for the previous server is not applied.
+    @ObservationIgnored private var previewStoreGeneration = 0
 
     init(client: HelperClient, libraryRoot: URL, openFile: @escaping (URL, String) -> Void) {
         self.client = client
@@ -974,6 +984,10 @@ final class LibraryBrowser {
         fetchedThumbs = []
         checkpointed = []
         previewTried = []
+        previewStoreGeneration += 1
+        previewStoreQueue.removeAll()
+        previewStorePump?.cancel()
+        previewStorePump = nil
         previewBuildKey = nil
         folderPreviewBuildBusy = false
         folderPreviewBuildNote = nil
@@ -1109,6 +1123,7 @@ final class LibraryBrowser {
         }
         let fresh = key != folderListKey
         if fresh {
+            previewStoreQueue.removeAll()
             previewBuildKey = nil
             folderPreviewBuildBusy = false
             folderPreviewBuildNote = nil
@@ -1825,8 +1840,10 @@ final class LibraryBrowser {
     }
 
     /// Yes reads the first page. Continue reads that page and the pages after it.
-    /// A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD.
-    /// A photo already in that year and day folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
+    /// A photo with no date goes to Photos/_Review. A dated photo goes to the one folder for that day.
+    /// The folder is Photos/YYYY/YYYY-MM-DD, or that date plus a space and a description.
+    /// Two folders for the same day leave the photo where it is.
+    /// A photo already in that folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
     /// A moved duplicate leaves its preview in Photos/_Duplicates.
     func organizeDisplayFolder(repeating: Bool) async {
         guard !isMirror else { return }
@@ -1859,8 +1876,10 @@ final class LibraryBrowser {
         var duplicates = 0
         var stayed = 0
         var confirmed = 0
+        var shared = 0
         var confidenceMissed = false
         var acceptConfirm = true
+        var yearFolders: [Int: FolderOrganize.YearFolders] = [:]
         var pages = 0
         var pageIndex = 0
         var seen: Set<String> = []
@@ -1876,13 +1895,15 @@ final class LibraryBrowser {
                 targets,
                 folderCount: folderCount,
                 seen: &seen,
-                acceptConfirm: &acceptConfirm
+                acceptConfirm: &acceptConfirm,
+                yearFolders: &yearFolders
             )
             reviewed += step.reviewed
             dated += step.dated
             duplicates += step.duplicates
             stayed += step.stayed
             confirmed += step.confirmed
+            shared += step.shared
             if step.confidenceMissed { confidenceMissed = true }
             let running = FolderOrganize.summary(
                 reviewed: reviewed,
@@ -1891,7 +1912,8 @@ final class LibraryBrowser {
                 stayed: stayed,
                 confirmed: confirmed,
                 pages: pages,
-                confidenceMissed: confidenceMissed
+                confidenceMissed: confidenceMissed,
+                shared: shared
             )
             let moved = step.reviewed + step.dated + step.duplicates > 0
             if moved {
@@ -1914,7 +1936,8 @@ final class LibraryBrowser {
             stayed: stayed,
             confirmed: confirmed,
             pages: max(pages, 1),
-            confidenceMissed: confidenceMissed
+            confidenceMissed: confidenceMissed,
+            shared: shared
         )
         if pages == 0 {
             notice = "This folder has no photos on the first page."
@@ -1933,6 +1956,7 @@ final class LibraryBrowser {
         var duplicates = 0
         var stayed = 0
         var confirmed = 0
+        var shared = 0
         var confidenceMissed = false
         var destinations: [String] = []
         var carried: [(path: String, jpeg: Data)] = []
@@ -1944,13 +1968,49 @@ final class LibraryBrowser {
         case unavailable
     }
 
+    private enum OrganizeDestination {
+        case folder(String)
+        case ambiguous
+        case unreadable
+    }
+
+    /// Lists `Photos/YYYY` once. A described folder is used when it is the only folder for that day.
+    private func datedFolder(
+        _ day: FolderOrganize.Day,
+        root: URL,
+        cache: inout [Int: FolderOrganize.YearFolders]
+    ) async -> OrganizeDestination {
+        let listed: FolderOrganize.YearFolders
+        if let cached = cache[day.year] {
+            listed = cached
+        } else {
+            let found = await Task.detached(priority: .userInitiated) {
+                FolderOrganize.childFolders(libraryRoot: root, year: day.year)
+            }.value
+            cache[day.year] = found
+            listed = found
+        }
+        switch listed {
+        case .unreadable:
+            return .unreadable
+        case .names(let names):
+            switch FolderOrganize.datedFolder(day: day, childNames: names) {
+            case .ambiguous:
+                return .ambiguous
+            case .folder(let path):
+                return .folder(path)
+            }
+        }
+    }
+
     /// One page. A photo already in its year and day folder is left there.
     /// Confidence 0.00 becomes 1.00 when DateTimeOriginal, DateTimeDigitized, or DateTime matches that folder.
     private func organizeOnePage(
         _ targets: [LibraryAsset],
         folderCount: Int,
         seen: inout Set<String>,
-        acceptConfirm: inout Bool
+        acceptConfirm: inout Bool,
+        yearFolders: inout [Int: FolderOrganize.YearFolders]
     ) async -> OrganizePageStep {
         var step = OrganizePageStep()
         let root = libraryRoot
@@ -1991,7 +2051,8 @@ final class LibraryBrowser {
                 return (day, matches, preview)
             }.value
             if let day = scan.day, FolderOrganize.alreadyPlaced(path: rel, day: day) {
-                if acceptConfirm, FolderOrganize.confidenceIsZero(confidence), scan.matches {
+                // Confidence is stored only for the plain day folder. The helper refuses a described name.
+                if acceptConfirm, FolderOrganize.confidenceIsZero(confidence), scan.matches, rel.hasPrefix(day.folder + "/") {
                     markOrganized(asset.uid, status: "Setting catalog confidence for \(fileName)", seen: &seen, folderCount: folderCount)
                     switch await confirmPlacedDate(uid: asset.uid, day: day) {
                     case .marked:
@@ -2008,7 +2069,24 @@ final class LibraryBrowser {
                 markOrganized(asset.uid, status: "Leaving \(fileName) in its date folder", seen: &seen, folderCount: folderCount)
                 continue
             }
-            let directory = FolderOrganize.folder(for: scan.day)
+            let directory: String
+            if let day = scan.day {
+                switch await datedFolder(day, root: root, cache: &yearFolders) {
+                case .unreadable:
+                    step.stayed += 1
+                    markOrganized(asset.uid, status: "Leaving \(fileName). The year folder could not be read.", seen: &seen, folderCount: folderCount)
+                    continue
+                case .ambiguous:
+                    step.stayed += 1
+                    step.shared += 1
+                    markOrganized(asset.uid, status: "Leaving \(fileName). Two folders share \(day.dateName).", seen: &seen, folderCount: folderCount)
+                    continue
+                case .folder(let path):
+                    directory = path
+                }
+            } else {
+                directory = FolderOrganize.folder(for: nil)
+            }
             let preview = scan.preview
             markOrganized(asset.uid, status: "Moving \(fileName) to \(directory)", seen: &seen, folderCount: folderCount)
             let move = await Task.detached(priority: .userInitiated) { () -> (placed: String?, moved: Bool, reference: String?) in
@@ -3189,30 +3267,27 @@ final class LibraryBrowser {
     }
 
     /// ImageIO facts when the file can be reduced. An X3F uses its embedded preview.
+    /// The picture is shown before the catalog store returns.
     private func storeBuiltPreview(_ asset: LibraryAsset) async -> Bool {
         guard asset.thumbRel == nil, let url = fileURL(for: asset) else { return false }
-        let body: Data? = await Task.detached {
+        let body: Data? = await Task.detached(priority: .userInitiated) {
             FolderPreviewFacts.body(for: url)
         }.value
         guard let body else { return false }
-        do {
-            guard try await client.putFacts(uid: asset.uid, body: body) == 200 else { return false }
-        } catch {
-            return false
+        if let jpeg = Self.jpegInFacts(body) {
+            showBuiltPreview(asset, jpeg: jpeg)
         }
-        var updated = asset
-        let prefix = String(asset.uid.prefix(2))
-        updated.thumbRel = ".zimage/cache/thumbs/\(prefix)/\(asset.uid).jpg"
-        if updated.phase == "discovered" || updated.phase == nil {
-            updated.phase = "thumbed"
+        await storeBuiltPreviewFacts(asset, facts: body, fetchThumbnail: true)
+        for page in stillPages {
+            if let stored = page.first(where: { $0.uid == asset.uid }) {
+                return stored.thumbRel != nil
+            }
         }
-        replace(updated)
-        await storePreview(for: updated)
-        return true
+        return rows.first { $0.uid == asset.uid }?.thumbRel != nil
     }
 
     /// Reduces the first visible still that has no preview yet. Only this page is scanned.
-    /// The helper previews that same folder ahead of the rest of the library.
+    /// The picture is shown as soon as it is reduced. The catalog store follows.
     func previewVisibleOne() async -> Bool {
         guard let asset = nextVisiblePreview() else { return false }
         await previewAsset(asset)
@@ -3220,6 +3295,7 @@ final class LibraryBrowser {
     }
 
     /// Reduces up to four visible stills together. The page on screen is the whole scan.
+    /// Each picture is shown before its catalog store finishes, so the next four are not held up.
     func previewVisibleBatch() async -> Int {
         await previewBatch()
     }
@@ -3235,6 +3311,7 @@ final class LibraryBrowser {
     }
 
     private func previewBatch() async -> Int {
+        let key = folderListKey
         var picked: [LibraryAsset] = []
         while picked.count < Self.previewWorkers {
             guard let asset = nextVisiblePreview() else { break }
@@ -3242,12 +3319,140 @@ final class LibraryBrowser {
             picked.append(asset)
         }
         guard !picked.isEmpty else { return 0 }
-        await withTaskGroup(of: Void.self) { group in
+        let decoded = await decodePreviews(picked)
+        guard folderListKey == key, !Task.isCancelled else {
             for asset in picked {
-                group.addTask { await self.previewAsset(asset) }
+                previewTried.remove(asset.uid)
+            }
+            return 0
+        }
+        var shown = 0
+        for asset in picked {
+            guard let item = decoded[asset.uid] else { continue }
+            showBuiltPreview(asset, jpeg: item.jpeg)
+            enqueuePreviewStore(asset: asset, facts: item.facts)
+            shown += 1
+        }
+        return shown
+    }
+
+    private struct ReducedPreview: Sendable {
+        var facts: Data
+        var jpeg: Data
+    }
+
+    /// ImageIO for the page on screen. The catalog is not touched here.
+    private func decodePreviews(_ assets: [LibraryAsset]) async -> [String: ReducedPreview] {
+        var jobs: [(uid: String, url: URL)] = []
+        for asset in assets {
+            if let url = fileURL(for: asset) {
+                jobs.append((asset.uid, url))
             }
         }
-        return picked.count
+        return await withTaskGroup(of: (String, ReducedPreview)?.self) { group in
+            for job in jobs {
+                let uid = job.uid
+                let url = job.url
+                group.addTask {
+                    let reduced = await Task.detached(priority: .userInitiated) {
+                        Self.reducedPreview(for: url)
+                    }.value
+                    guard let reduced else { return nil }
+                    return (uid, ReducedPreview(facts: reduced.facts, jpeg: reduced.jpeg))
+                }
+            }
+            var decoded: [String: ReducedPreview] = [:]
+            for await item in group {
+                if let item {
+                    decoded[item.0] = item.1
+                }
+            }
+            return decoded
+        }
+    }
+
+    private nonisolated static func reducedPreview(for url: URL) -> (facts: Data, jpeg: Data)? {
+        guard let facts = try? MacCheckpoint.payloads(for: url).facts,
+              let jpeg = jpegInFacts(facts) else { return nil }
+        return (facts, jpeg)
+    }
+
+    private nonisolated static func jpegInFacts(_ facts: Data) -> Data? {
+        struct Body: Decodable {
+            var thumbnail: String?
+        }
+        guard let body = try? JSONDecoder().decode(Body.self, from: facts),
+              let encoded = body.thumbnail,
+              let jpeg = Data(base64Encoded: encoded),
+              !jpeg.isEmpty,
+              jpeg.count <= 2_000_000 else { return nil }
+        return jpeg
+    }
+
+    private func showBuiltPreview(_ asset: LibraryAsset, jpeg: Data) {
+        guard !jpeg.isEmpty else { return }
+        cells[asset.uid] = LibraryGridCell(
+            imageData: jpeg,
+            thumbnailURL: nil,
+            badge: nil,
+            placeholder: false
+        )
+    }
+
+    /// Stores a preview the page is already showing. A busy catalog does not clear that picture.
+    private func enqueuePreviewStore(asset: LibraryAsset, facts: Data) {
+        previewStoreQueue.append(PreviewStoreJob(asset: asset, facts: facts))
+        startPreviewStorePump()
+    }
+
+    private func startPreviewStorePump() {
+        guard previewStorePump == nil else { return }
+        let generation = previewStoreGeneration
+        previewStorePump = Task { await self.pumpPreviewStores(generation: generation) }
+    }
+
+    private func pumpPreviewStores(generation: Int) async {
+        while generation == previewStoreGeneration && !previewStoreQueue.isEmpty {
+            var batch: [PreviewStoreJob] = []
+            while batch.count < 2, !previewStoreQueue.isEmpty {
+                batch.append(previewStoreQueue.removeFirst())
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for job in batch {
+                    group.addTask {
+                        await self.storeBuiltPreviewFacts(job.asset, facts: job.facts, fetchThumbnail: false)
+                    }
+                }
+            }
+        }
+        if generation == previewStoreGeneration {
+            previewStorePump = nil
+            if !previewStoreQueue.isEmpty {
+                startPreviewStorePump()
+            }
+        }
+    }
+
+    private func storeBuiltPreviewFacts(_ asset: LibraryAsset, facts: Data, fetchThumbnail: Bool) async {
+        let generation = previewStoreGeneration
+        let helper = client
+        let status: Int
+        do {
+            status = try await helper.putFacts(uid: asset.uid, body: facts)
+        } catch {
+            return
+        }
+        guard status == 200, generation == previewStoreGeneration else { return }
+        var updated = asset
+        let prefix = String(asset.uid.prefix(2))
+        updated.thumbRel = ".zimage/cache/thumbs/\(prefix)/\(asset.uid).jpg"
+        if updated.phase == "discovered" || updated.phase == nil {
+            updated.phase = "thumbed"
+        }
+        replace(updated)
+        if fetchThumbnail {
+            await storePreview(for: updated)
+        }
     }
 
     /// The first still on this page that still needs a preview, stopping at 2,000 photos.
@@ -3264,31 +3469,17 @@ final class LibraryBrowser {
     private func previewAsset(_ asset: LibraryAsset) async {
         previewTried.insert(asset.uid)
         guard let url = fileURL(for: asset) else { return }
-        let facts: Data
-        do {
-            facts = try await Task.detached {
-                try MacCheckpoint.payloads(for: url).facts
-            }.value
-        } catch {
-            return
-        }
-        do {
-            guard try await client.putFacts(uid: asset.uid, body: facts) == 200 else { return }
-        } catch {
-            return
-        }
-        var updated = asset
-        let prefix = String(asset.uid.prefix(2))
-        updated.thumbRel = ".zimage/cache/thumbs/\(prefix)/\(asset.uid).jpg"
-        if updated.phase == "discovered" || updated.phase == nil {
-            updated.phase = "thumbed"
-        }
-        replace(updated)
-        await storePreview(for: updated)
+        let reduced = await Task.detached(priority: .userInitiated) {
+            Self.reducedPreview(for: url)
+        }.value
+        guard let reduced else { return }
+        showBuiltPreview(asset, jpeg: reduced.jpeg)
+        await storeBuiltPreviewFacts(asset, facts: reduced.facts, fetchThumbnail: true)
     }
 
     private func needsVisiblePreview(_ asset: LibraryAsset) -> Bool {
         if previewTried.contains(asset.uid) { return false }
+        if cells[asset.uid]?.imageData != nil { return false }
         return isStill(asset) && asset.thumbRel == nil && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
     }
 
@@ -4051,10 +4242,14 @@ final class LibraryBrowser {
         return URL(fileURLWithPath: relPath).lastPathComponent
     }
 
-    /// True while a visible still has no preview yet. `unknown` is a row the helper is allowed to try again.
+    /// True while a visible still has no picture yet. A preview already on screen is not waiting.
+    /// `unknown` is a row the helper is allowed to try again.
     var awaitsPreviews: Bool {
         rows.contains { asset in
-            isStill(asset) && asset.thumbRel == nil && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
+            isStill(asset)
+                && asset.thumbRel == nil
+                && cells[asset.uid]?.imageData == nil
+                && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
         }
     }
 
@@ -4063,7 +4258,9 @@ final class LibraryBrowser {
         if awaitsPreviews {
             return "Reduced previews are still being written. These squares fill in as each one is stored."
         }
-        if rows.contains(where: { isStill($0) && $0.thumbRel == nil && $0.decodeSupport != nil }) {
+        if rows.contains(where: {
+            isStill($0) && $0.thumbRel == nil && cells[$0.uid]?.imageData == nil && $0.decodeSupport != nil
+        }) {
             return "Some photos are over 32 million pixels or could not be reduced. Those squares stay empty."
         }
         return nil
@@ -4126,23 +4323,23 @@ final class LibraryBrowser {
 
     private func loadThumbnails() async {
         let listed = rows
+        let key = folderListKey
+        let token = folderListToken
+        var pending: [LibraryAsset] = []
         for asset in listed {
             rememberEditedFile(for: asset)
             if asset.thumbRel == nil {
-                cells[asset.uid] = LibraryGridCell(
-                    imageData: nil,
-                    thumbnailURL: nil,
-                    badge: cellBadge(for: asset),
-                    placeholder: true
-                )
-                if let data = await uncatalogedPreview(for: asset) {
+                if cells[asset.uid]?.imageData != nil { continue }
+                if let planted = plantedPreviewData(for: asset) {
                     cells[asset.uid] = LibraryGridCell(
-                        imageData: data,
+                        imageData: planted,
                         thumbnailURL: nil,
-                        badge: cellBadge(for: asset),
+                        badge: nil,
                         placeholder: false
                     )
+                    continue
                 }
+                pending.append(asset)
                 continue
             }
             if fetchedThumbs.contains(asset.uid) { continue }
@@ -4158,14 +4355,44 @@ final class LibraryBrowser {
                     placeholder: false
                 )
             } catch {
-                cells[asset.uid] = LibraryGridCell(
-                    imageData: nil,
-                    thumbnailURL: nil,
-                    badge: cellBadge(for: asset),
-                    placeholder: true
-                )
+                if cells[asset.uid]?.imageData == nil {
+                    cells[asset.uid] = LibraryGridCell(
+                        imageData: nil,
+                        thumbnailURL: nil,
+                        badge: cellBadge(for: asset),
+                        placeholder: true
+                    )
+                }
             }
         }
+        for asset in pending {
+            cells[asset.uid] = LibraryGridCell(
+                imageData: nil,
+                thumbnailURL: nil,
+                badge: cellBadge(for: asset),
+                placeholder: true
+            )
+        }
+        let stills = pending.filter { isStill($0) }
+        var index = 0
+        while index < stills.count {
+            if Task.isCancelled || folderListKey != key || folderListToken != token { break }
+            let end = min(index + 24, stills.count)
+            let slice = Array(stills[index..<end])
+            let found = await cachedThumbnails(for: slice)
+            if folderListKey != key || folderListToken != token { break }
+            for asset in slice {
+                guard let data = found[asset.uid] else { continue }
+                cells[asset.uid] = LibraryGridCell(
+                    imageData: data,
+                    thumbnailURL: nil,
+                    badge: nil,
+                    placeholder: false
+                )
+            }
+            index = end
+        }
+        guard folderListKey == key, folderListToken == token else { return }
         rememberEditedWorkingFiles(for: listed)
         rememberListedFileSizes(for: listed)
     }
@@ -4183,12 +4410,14 @@ final class LibraryBrowser {
                 placeholder: false
             )
         } catch {
-            cells[asset.uid] = LibraryGridCell(
-                imageData: nil,
-                thumbnailURL: nil,
-                badge: cellBadge(for: asset),
-                placeholder: true
-            )
+            if cells[asset.uid]?.imageData == nil {
+                cells[asset.uid] = LibraryGridCell(
+                    imageData: nil,
+                    thumbnailURL: nil,
+                    badge: cellBadge(for: asset),
+                    placeholder: true
+                )
+            }
         }
     }
 
@@ -4225,39 +4454,58 @@ final class LibraryBrowser {
                     placeholder: false
                 )
             } catch {
-                cells[asset.uid] = LibraryGridCell(
-                    imageData: nil,
-                    thumbnailURL: nil,
-                    badge: cellBadge(for: asset),
-                    placeholder: true
-                )
+                if cells[asset.uid]?.imageData == nil {
+                    cells[asset.uid] = LibraryGridCell(
+                        imageData: nil,
+                        thumbnailURL: nil,
+                        badge: cellBadge(for: asset),
+                        placeholder: true
+                    )
+                }
             }
         }
         rememberEditedWorkingFiles(for: duplicateGroups.flatMap(\.members))
     }
 
-    /// A preview kept for a new TIFF before the catalog records a thumbnail.
-    private func uncatalogedPreview(for asset: LibraryAsset) async -> Data? {
+    /// A preview kept on this Mac before the catalog records a thumbnail.
+    private func plantedPreviewData(for asset: LibraryAsset) -> Data? {
         guard let path = asset.relPath else { return nil }
         if let planted = plantedPreview[path] {
             return planted
         }
-        if let planted = plantedPreview.first(where: { $0.key.caseInsensitiveCompare(path) == .orderedSame })?.value {
-            return planted
-        }
-        let ext = (path as NSString).pathExtension.lowercased()
-        guard ext == "tif" || ext == "tiff" else { return nil }
-        let uid = asset.uid
-        guard MirrorCopy.safeUID(uid) else { return nil }
+        return plantedPreview.first { $0.key.caseInsensitiveCompare(path) == .orderedSame }?.value
+    }
+
+    /// The helper's preview file for these stills, read off the main thread.
+    /// A catalog row with no thumbnail path still shows that file.
+    private func cachedThumbnails(for assets: [LibraryAsset]) async -> [String: Data] {
         let root = libraryRoot
-        let relative = MirrorCopy.thumbRelative(uid: uid)
-        guard !relative.isEmpty else { return nil }
-        return await Task.detached(priority: .utility) { () -> Data? in
-            let url = root.appendingPathComponent(relative)
-            guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
-            guard let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= 2_000_000 else { return nil }
-            return data
+        let jobs: [(uid: String, relative: String)] = assets.compactMap { asset in
+            guard isStill(asset) else { return nil }
+            let relative = MirrorCopy.thumbRelative(uid: asset.uid)
+            guard !relative.isEmpty else { return nil }
+            return (asset.uid, relative)
+        }
+        guard !jobs.isEmpty else { return [:] }
+        return await Task.detached(priority: .userInitiated) { () -> [String: Data] in
+            var found: [String: Data] = [:]
+            for job in jobs {
+                let url = root.appendingPathComponent(job.relative)
+                guard FileManager.default.isReadableFile(atPath: url.path),
+                      let data = try? Data(contentsOf: url),
+                      !data.isEmpty,
+                      data.count <= 2_000_000 else { continue }
+                found[job.uid] = data
+            }
+            return found
         }.value
+    }
+
+    /// A preview kept for a photograph before the catalog records a thumbnail.
+    private func uncatalogedPreview(for asset: LibraryAsset) async -> Data? {
+        if let planted = plantedPreviewData(for: asset) { return planted }
+        let found = await cachedThumbnails(for: [asset])
+        return found[asset.uid]
     }
 
     private func thumbnailURL(uid: String) -> URL? {

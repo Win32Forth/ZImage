@@ -255,6 +255,74 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertNotNil(browser.cells["aa-first"]?.imageData)
     }
 
+    func testAStoredPreviewShowsBeforeTheCatalogRecordsIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-cached-preview-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        let cache = root.appendingPathComponent(".zimage/cache/thumbs/aa/aa-first.jpg")
+        try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try jpeg.write(to: cache)
+        let page = Data("""
+        {"rows":[
+          {"uid":"aa-first","relPath":"Photos/2026/first.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
+        let fake = GridFakeListener()
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
+        fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"rows":[],"nextCursor":""}"#.utf8))))
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.cells["aa-first"]?.imageData, jpeg)
+        XCTAssertEqual(browser.cells["aa-first"]?.placeholder, false)
+        XCTAssertNil(browser.rows[0].thumbRel)
+        XCTAssertFalse(browser.awaitsPreviews)
+        XCTAssertEqual(browser.thumbnailRequestCount, 0)
+        XCTAssertEqual(fake.paths, ["/v1/assets", "/v1/assets"])
+    }
+
+    func testThePageShowsAPreviewWhileTheCatalogStoreIsBusy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-preview-first-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Self.writeTinyJPEG(to: photos.appendingPathComponent("first.jpg"))
+        let page = Data("""
+        {"rows":[
+          {"uid":"aa-first","relPath":"Photos/2026/first.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
+        let empty = Data(#"{"rows":[],"nextCursor":""}"#.utf8)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                if request.url?.path.hasSuffix("/facts") == true {
+                    try await Task.sleep(for: .seconds(8))
+                    return HelperResponse(status: 200, body: Data("{}".utf8))
+                }
+                let body = request.url?.path == "/v1/assets" && request.url?.query?.contains("cursor") != true ? page : empty
+                return HelperResponse(status: 200, body: body)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        await browser.reload(media: "photo")
+        let started = Date()
+        let shown = await browser.previewVisibleBatch()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertEqual(shown, 1)
+        XCTAssertNotNil(browser.cells["aa-first"]?.imageData)
+        XCTAssertEqual(browser.cells["aa-first"]?.placeholder, false)
+        XCTAssertNil(browser.rows[0].thumbRel)
+        XCTAssertFalse(browser.awaitsPreviews)
+    }
+
     func testBuildPreviewsStoresOnlyPhotosThatHaveNone() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("zimage-build-server-\(UUID().uuidString)", isDirectory: true)

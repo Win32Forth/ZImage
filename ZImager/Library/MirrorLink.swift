@@ -719,6 +719,27 @@ nonisolated enum MirrorCopy {
     }
 }
 
+/// What the mirror catalog should do after the directory is already at its new name.
+enum MirrorFolderFollow: Equatable, Sendable {
+    /// Asset ids stayed on the new folder name, or that write may still finish.
+    case kept
+    /// This helper has no folder-rename route. List the parent so the new name appears.
+    case rescanParents
+    /// The helper refused the name. The catalog rows stay where they are.
+    case left
+
+    static func after(_ call: FolderRenameCall) -> MirrorFolderFollow {
+        switch call {
+        case .updated, .timedOut:
+            return .kept
+        case .unsupported, .offline:
+            return .rescanParents
+        case .refused:
+            return .left
+        }
+    }
+}
+
 /// Renames the main server has finished, waiting for the mirror. The list is first in, first out.
 /// The file lives on the mirror share. A rename stays at the front until the mirror can do it.
 /// File reads and writes stay off the main thread. `fileLock` keeps one list update at a time.

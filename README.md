@@ -1,6 +1,6 @@
 # ZImage
 
-ZImager 1.9.1 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
+ZImager 1.9.2 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
 
 `DESIGN.md` is the plan. `STATUS.md` is the iteration log, newest first.
 
@@ -9,6 +9,10 @@ ZImager 1.9.1 is the app. It is one window. Disk is the editor. Server is the li
 Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. The Events and Reorganize buttons are hidden until those tools are ready. Leave Reorganize, Review, and Duplicates alone. Do not press Start, Pause, Continue, Find duplicates, or Delete all duplicates.
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
+
+## What 1.9.2 changes
+
+The app and the helper it installs are 1.9.2. Renaming a folder on the main server renames that folder on the mirror. The mirror helper updates the catalog paths and keeps each photo's id, so the edits stay with the photo. Organize puts a dated photo in the one folder under `Photos/YYYY` whose name is `YYYY-MM-DD` or that date, a space, and a description. `1999-05-23 My biker event` receives photos dated 1999-05-23. A photo already in that folder stays. No such folder still creates `Photos/YYYY/YYYY-MM-DD`. Two folders for the same day leave the photo where it is. Set date still uses the plain day path. Opening a folder shows a preview that is already stored on the share, even when the catalog has not recorded it yet. A photo without one is reduced on this Mac and shown before the helper finishes storing it. The page on screen is filled while a cache walk or library walk is still running. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-1.9.2-macOS.dmg`.
 
 ## What 1.9.1 changes
 
@@ -46,7 +50,7 @@ Open page in a PDF opens the page whose thumbnail you clicked. A double-click op
 
 Rescan in Server Folder view checks the photos on the page on screen, up to 2,000, and stops there. A file on that page that is gone drops its catalog row. A file that is not on the page stays in the catalog. A new file that is not already listed is not added. Move, Organize, and Delete ALL still read the folders they changed. If this helper cannot rescan one page, the folder is not walked.
 
-Automatic previews for a folder stop at the page on screen. Build previews still covers the open folder.
+Automatic previews for a folder stop at the page on screen. A preview already on the share is shown when the folder opens. A missing one is reduced on this Mac and shown while the helper is still busy. Build previews still covers the open folder.
 
 The helper source adds a rescan of one page. The binary on the NAS already has that route. This disk image does not include the helper. Stop the DSM task before you replace the binary. 1.8.5 behavior below is still in this app.
 
@@ -180,7 +184,7 @@ Clean folder is in the Server three-bar menu. It removes catalog records in the 
 
 ## Install ZImager
 
-The published disk image is `Releases/ZImager-1.9.1-macOS.dmg`, sha256 `7dc9f83453eefeb837b17cd8d86de0570672954496376d4c707371d0d990cb99`, 26626667 bytes. It contains `ZImager.app` and `README.txt`. The image stays out of git. The text in the image is `Releases/ZImager-1.9.1-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
+The published disk image is `Releases/ZImager-1.9.2-macOS.dmg`, sha256 `def66e3074ce7df0b960cf8688f0ae9dfb83a8b873eafc2c8f78e565c675b203`, 26651678 bytes. It contains `ZImager.app` and `README.txt`. The image stays out of git. The text in the image is `Releases/ZImager-1.9.2-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
 
 1. Open the disk image.
 2. Drag **ZImager.app** into Applications.
@@ -192,7 +196,7 @@ This copy is signed with a Developer ID and notarized by Apple. A Mac set to all
 
 Skip this if you only use Disk.
 
-Server mode needs `zimage-helper` running on the NAS. The disk image does not include it. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. It does not develop the Foveon sensor.
+Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor.
 
 Each ZImager build runs `Vendor/embed-helper.sh` and puts Linux arm64 and amd64 binaries in the app. Add Server and Update Helper copy those onto the share, with a launcher named `zimage-helper`. The launcher picks the CPU, sets `GOMEMLIMIT=160MiB`, turns copy-on-write off for the catalog directory, and writes `config.yaml` only when that file is missing. The DSM task runs `sh` on that launcher. Checking Enabled does not start the task.
 
@@ -230,7 +234,7 @@ export GOMEMLIMIT=160MiB
 
 A later DSM update can remove the task while the binary remains. Open Task Scheduler and confirm the boot task still runs that command.
 
-The first walk of a large Photos tree takes a long time. The line to the right of Server names the task the helper is on. Open the folder you want. The helper makes that folder's previews before the rest of the library.
+The first walk of a large Photos tree takes a long time. The line to the right of Server names the task the helper is on. Open the folder you want. That page shows its pictures first. A preview already stored on the share appears at once. A missing one is reduced on this Mac while the helper keeps walking the rest of the library.
 
 ## Build
 

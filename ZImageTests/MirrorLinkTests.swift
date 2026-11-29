@@ -278,6 +278,31 @@ final class MirrorLinkTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(folder + "/a.zflat").path))
     }
 
+    func testDayFolderRenameMovesTheMirrorDirectory() throws {
+        let suite = "zimage-day-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-day-\(UUID().uuidString)", isDirectory: true)
+        let from = "Photos/1999/1999-1-12"
+        let to = "Photos/1999/1999-01-12"
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(from), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("day".utf8).write(to: root.appendingPathComponent(from + "/a.jpg"))
+        let op = MirrorQueue.Op(kind: MirrorQueue.folder, from: from, to: to)
+        XCTAssertTrue(MirrorQueue.accepts(op))
+        XCTAssertEqual(MirrorQueue.rescanFolders(op), ["Photos/1999"])
+        try MirrorQueue.store([op], root: root)
+        XCTAssertEqual(MirrorQueue.advance(root: root, defaults: defaults), .applied)
+        let landed = try Data(contentsOf: root.appendingPathComponent(to + "/a.jpg"))
+        XCTAssertEqual(landed, Data("day".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(from).path))
+        XCTAssertEqual(MirrorFolderFollow.after(.updated(3)), .kept)
+        XCTAssertEqual(MirrorFolderFollow.after(.timedOut), .kept)
+        XCTAssertEqual(MirrorFolderFollow.after(.unsupported), .rescanParents)
+        XCTAssertEqual(MirrorFolderFollow.after(.offline), .rescanParents)
+        XCTAssertEqual(MirrorFolderFollow.after(.refused), .left)
+    }
+
     func testWaitingRenameStaysInFront() throws {
         let suite = "zimage-wait-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

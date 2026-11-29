@@ -2,7 +2,7 @@ import Foundation
 
 /// The helper build this copy of ZImager installs. It matches buildinfo.Version in the helper.
 enum HelperRelease {
-    nonisolated static let version = "1.9.1"
+    nonisolated static let version = "1.9.2"
 
     /// A missing report is an older helper that does not say which build it is.
     static func needsUpdate(running: String?) -> Bool {
