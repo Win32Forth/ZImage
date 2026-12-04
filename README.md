@@ -1,6 +1,6 @@
 # ZImage
 
-ZImager 1.9.2 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
+ZImager 1.9.3 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
 
 `DESIGN.md` is the plan. `STATUS.md` is the iteration log, newest first.
 
@@ -10,9 +10,9 @@ Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. 
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
 
-## Since 1.9.2
+## What 1.9.3 changes
 
-Drop photos on the Server folder grid. ZImager copies stills, camera raw files, and PDFs into the folder on screen and leaves the originals where they were. A name that is already there gains `-2`. Videos are left out. The mirror does not take a drop. The copied file is listed and copied to the mirror. Right-click a folder in either tree and choose Open in Finder. Remove from Library names the file it is copying into `Photos/_Removed` and says why a file stayed. These changes are not in the 1.9.2 disk image. Run the ZImager scheme from Xcode to see them. The helper is unchanged.
+The app is 1.9.3. The helper it installs stays 1.9.2. Drop photos on the Server folder grid. ZImager copies stills, camera raw files, and PDFs into the folder on screen and leaves the originals where they were. A name that is already there gains `-2`. Videos are left out. The mirror does not take a drop. The copied file is listed and copied to the mirror. Right-click a folder in either tree and choose Open in Finder. Remove from Library names the file it is copying into `Photos/_Removed` and says why a file stayed. Edit In, on the File menu and on a still's context menu, opens that photograph and writes the picture on screen to a new TIFF. A selected folder still is opened first, including its saved adjustments. Affinity, GIMP, PhotoScape X, Polarr Pro, and RAW Power start the list when they are installed. Setup Edit In checks which applications appear in the menu, and it stays available when a photograph is not open. The trash can removes an application from the list. Add Application puts another application on the list. Open In is a different command: it hands over the original and does not bring it back. The original stays. A library save is stored as the flattened TIFF. A disk save is the TIFF beside the original. ZImager checks GitHub when it opens. A newer release offers Install. Install downloads the disk image, checks its size, its GitHub checksum, and Apple's notarized signature, then replaces this copy when it is the installed application. A copy from Xcode or from the disk image stays where it is, and the new application is put in Applications. The server helper is left as it is. Check for Updates is on the ZImager menu. The application icon is the supplied square picture, with ZIMAGER across the top. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-1.9.3-macOS.dmg`.
 
 ## What 1.9.2 changes
 
@@ -188,7 +188,7 @@ Clean folder is in the Server three-bar menu. It removes catalog records in the 
 
 ## Install ZImager
 
-The published disk image is `Releases/ZImager-1.9.2-macOS.dmg`, sha256 `def66e3074ce7df0b960cf8688f0ae9dfb83a8b873eafc2c8f78e565c675b203`, 26651678 bytes. It contains `ZImager.app` and `README.txt`. The image stays out of git. The text in the image is `Releases/ZImager-1.9.2-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
+The published disk image is `Releases/ZImager-1.9.3-macOS.dmg`, sha256 `e384b6779b379ac1e647fbb5fa715bf7e3e736521a1b8b7ec7e100fdf9024558`, 33184047 bytes. It contains `ZImager.app` and `README.txt`. The image stays out of git. The text in the image is `Releases/ZImager-1.9.3-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
 
 1. Open the disk image.
 2. Drag **ZImager.app** into Applications.
@@ -200,7 +200,7 @@ This copy is signed with a Developer ID and notarized by Apple. A Mac set to all
 
 Skip this if you only use Disk.
 
-Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor.
+Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor. The 1.9.3 app installs that same 1.9.2 helper. The helper source is unchanged.
 
 Each ZImager build runs `Vendor/embed-helper.sh` and puts Linux arm64 and amd64 binaries in the app. Add Server and Update Helper copy those onto the share, with a launcher named `zimage-helper`. The launcher picks the CPU, sets `GOMEMLIMIT=160MiB`, turns copy-on-write off for the catalog directory, and writes `config.yaml` only when that file is missing. The DSM task runs `sh` on that launcher. Checking Enabled does not start the task.
 

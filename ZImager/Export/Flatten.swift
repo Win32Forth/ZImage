@@ -307,19 +307,28 @@ nonisolated enum FlattenWriter {
 
     /// Renders `state` onto `pixels` at full size, writes an LZW TIFF to `tiff`, and returns the two JPEGs.
     /// `depthFrom` chooses 8-bit or 16-bit. A second flatten passes the existing `.zflat` as `pixels`.
+    /// `bitDepth` forces 8 (sRGB) or 16 (Display P3) when Edit In already chose one. Nil keeps `depthFrom`.
     /// `heading` is the progress title. Flatten and Duplicate each pass their own.
+    /// `writing` is the title while the TIFF itself is encoded.
     static func produce(
         pixels: URL,
         depthFrom: URL,
         state: EditState,
         tiff: URL,
         heading: String = "Flattening the photograph",
+        bitDepth forcedDepth: Int? = nil,
+        writing: String = "Writing the flattened TIFF",
         progress: @escaping @Sendable (String, Int, Int, Double?) -> Void
     ) throws -> Product {
         try InpaintPipeline.validateForExport(state)
         progress(heading, 0, 0, nil)
         let image = try fullImage(pixels)
-        let depth = bitDepth(of: depthFrom)
+        let depth: Int
+        if let forcedDepth, forcedDepth == 8 || forcedDepth == 16 {
+            depth = forcedDepth
+        } else {
+            depth = bitDepth(of: depthFrom)
+        }
         var request = ExportRequest.standard(.tiff)
         request.bitDepth = depth
         request.tiffCompression = .lzw
@@ -341,7 +350,7 @@ nonisolated enum FlattenWriter {
         let toned = TonePipeline.apply(base: filled, tone: state.tone, longEdge: max(longEdge, 1))
         let rendered = try StillExporter.rendered(image: toned, request: request, context: context) { done, total in
             let fraction = total > 0 ? Double(done) / Double(total) : nil
-            progress("Writing the flattened TIFF", done, total, fraction)
+            progress(writing, done, total, fraction)
         }
         let temp = tiff.appendingPathExtension("partial")
         defer { try? FileManager.default.removeItem(at: temp) }

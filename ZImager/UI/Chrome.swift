@@ -102,6 +102,7 @@ final class EditorModel {
     var editBase: EditBase?
     var showsPDFPicker = false
     var showsExportPanel = false
+    var showsEditInSetup = false
     /// The format panel is writing the folder selection, not the one open photo.
     private var folderExportSelection = false
     private var folderExportFiles: [URL] = []
@@ -229,8 +230,36 @@ final class EditorModel {
     var touchupMeter: TouchupMeter?
     /// True while Flatten or Duplicate is rendering the full-size TIFF.
     var flattenBusy = false
+    /// True while Edit In is writing the TIFF it hands off, or storing the other application's TIFF.
+    var editInBusy = false
+    /// Every application Setup Edit In lists, including ones that are unchecked or not installed.
+    private(set) var editInRoster: [EditInApp] = EditInRoster.load { bundleID in
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+    }
     @ObservationIgnored
     private var flattenGeneration = 0
+    @ObservationIgnored
+    private var editInGeneration = 0
+    @ObservationIgnored
+    private var editInWatch: Task<Void, Never>?
+    /// The progress bar belongs to Edit In. Opening another photograph clears that bar only.
+    @ObservationIgnored
+    private var editInMeter = false
+    /// The application to run once this photograph, and its saved adjustments, have finished opening.
+    @ObservationIgnored
+    private var pendingEditIn: PendingEditIn?
+    /// This open is the one Edit In asked for. A later open of another file drops the pending application.
+    @ObservationIgnored
+    private var openingForEditIn = false
+    /// Library adjustments for this open are still being read. Edit In waits until that read finishes.
+    @ObservationIgnored
+    private var catalogAttachOpenGeneration: Int?
+
+    private struct PendingEditIn {
+        var app: EditInApp
+        var fileKey: String
+        var generation: Int
+    }
     /// True while Export is writing a flattened TIFF at full size.
     var exportBusy = false
     @ObservationIgnored
@@ -823,6 +852,8 @@ final class EditorModel {
 
     /// Plays the movie in the image view and grades it with the Tone panel.
     func openVideo(at url: URL) {
+        cancelEditInWatch()
+        pendingEditIn = nil
         fileOpenStarted = true
         openGeneration += 1
         let generation = openGeneration
@@ -919,23 +950,43 @@ final class EditorModel {
     }
 
     /// Applications that can open this still. ZImager is listed first.
+    /// The extension chooses the applications, and the list is kept, so the menu does not ask again while it is open.
     func imageApplications(for entry: FolderEntry) -> [LibraryOpenTarget] {
-        let others = NSWorkspace.shared.urlsForApplications(toOpen: entry.url)
-        let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: EditorHandoff.editorBundleID)
-        return LibraryItemMenu.applications(zimage: editor, others: others) { url in
+        let ext = entry.url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = Self.stillOpenTargets[ext] { return cached }
+        let targets = LibraryItemMenu.applications(
+            zimage: NSWorkspace.shared.urlForApplication(withBundleIdentifier: EditorHandoff.editorBundleID),
+            others: Self.applications(forExtension: ext)
+        ) { url in
             FileManager.default.displayName(atPath: url.path)
         }
+        Self.stillOpenTargets[ext] = targets
+        return targets
     }
 
     /// Video players that can open this file. QuickTime Player is listed first.
     func videoApplications(for entry: FolderEntry) -> [LibraryOpenTarget] {
-        let others = NSWorkspace.shared.urlsForApplications(toOpen: entry.url)
-        let quickTime = NSWorkspace.shared.urlForApplication(withBundleIdentifier: LibraryItemMenu.quickTimeBundleID)
-        let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: EditorHandoff.editorBundleID)
-        return LibraryItemMenu.videoApplications(quickTime: quickTime, others: others, editor: editor) { url in
+        let ext = entry.url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = Self.videoOpenTargets[ext] { return cached }
+        let targets = LibraryItemMenu.videoApplications(
+            quickTime: NSWorkspace.shared.urlForApplication(withBundleIdentifier: LibraryItemMenu.quickTimeBundleID),
+            others: Self.applications(forExtension: ext),
+            editor: NSWorkspace.shared.urlForApplication(withBundleIdentifier: EditorHandoff.editorBundleID)
+        ) { url in
             FileManager.default.displayName(atPath: url.path)
         }
+        Self.videoOpenTargets[ext] = targets
+        return targets
     }
+
+    /// Apps that claim this extension. The photograph is not opened or stated.
+    private static func applications(forExtension ext: String) -> [URL] {
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return [] }
+        return NSWorkspace.shared.urlsForApplications(toOpen: type)
+    }
+
+    private static var stillOpenTargets: [String: [LibraryOpenTarget]] = [:]
+    private static var videoOpenTargets: [String: [LibraryOpenTarget]] = [:]
 
     /// Opens the still in another application. Choosing ZImager edits it in this window.
     func open(_ entry: FolderEntry, with application: URL) {
@@ -1664,6 +1715,10 @@ final class EditorModel {
     }
 
     func openSecurityScopedFile(at url: URL, keepLoadedLog: Bool = false, switchToImageTab: Bool = true) {
+        cancelEditInWatch()
+        if !openingForEditIn {
+            pendingEditIn = nil
+        }
         fileOpenStarted = true
         let catalogHint = openingCatalog
         openingCatalog = nil
@@ -2313,6 +2368,7 @@ final class EditorModel {
     }
 
     private func openPDF(at url: URL) {
+        pendingEditIn = nil
         stopVideoPlayback()
         previewBanner = nil
         decodeSupport = nil
@@ -2496,13 +2552,26 @@ final class EditorModel {
             presentOpenedRepairs(quickLook: preview)
         }
         self.fitIfPossible()
-        guard EditorHelper.client() != nil else { return }
+        let openGen = openGeneration
+        guard EditorHelper.client() != nil else {
+            catalogAttachOpenGeneration = nil
+            continuePendingEditIn(afterOpen: openGen)
+            return
+        }
+        catalogAttachOpenGeneration = openGen
         catalogGeneration += 1
         let generation = catalogGeneration
-        Task { await self.attachCatalogEdits(generation: generation) }
+        Task {
+            await self.attachCatalogEdits(generation: generation)
+            if self.catalogAttachOpenGeneration == openGen {
+                self.catalogAttachOpenGeneration = nil
+            }
+            self.continuePendingEditIn(afterOpen: openGen)
+        }
     }
 
     private func failOpen(name: String, message: String) {
+        pendingEditIn = nil
         proxy = nil
         baseCI = nil
         preview = nil
@@ -2581,7 +2650,7 @@ final class EditorModel {
         switch locateOriginal(for: document) {
         case .match(let original):
             armLoadedDocument(document, zimgURL: zimgURL, zimgBookmark: zimgBookmark)
-            openSecurityScopedFile(at: original, keepLoadedLog: true)
+            reopenKeepingEditIn(at: original, keepLoadedLog: true)
         case .mismatch:
             failOpen(name: zimgURL.lastPathComponent, message: ZImgError.hashMismatch.localizedDescription)
         case .missing:
@@ -2650,7 +2719,7 @@ final class EditorModel {
         switch classify(picked, against: document) {
         case .match:
             armLoadedDocument(document, zimgURL: zimgURL, zimgBookmark: zimgBookmark)
-            openSecurityScopedFile(at: picked, keepLoadedLog: true)
+            reopenKeepingEditIn(at: picked, keepLoadedLog: true)
         case .mismatch, .missing:
             failOpen(name: zimgURL.lastPathComponent, message: ZImgError.hashMismatch.localizedDescription)
         }
@@ -3381,9 +3450,31 @@ final class EditorModel {
     }
 
     /// A still photograph is open. Earlier adjustments are not required.
-    /// A video, the page picker, and a flatten already in progress leave it off.
+    /// A video, the page picker, and a flatten or Edit In already in progress leave it off.
     var canFlattenPhoto: Bool {
-        !flattenBusy && !exportBusy && !showsVideo && !showsPDFPicker && proxy != nil && sourceFileURL != nil
+        !flattenBusy && !exportBusy && !editInBusy && !showsVideo && !showsPDFPicker && proxy != nil && sourceFileURL != nil
+    }
+
+    /// Edit In is Flatten's handoff. The mirror does not receive it. A disk photograph has no catalog id, so it stays available.
+    var canEditIn: Bool {
+        canFlattenPhoto && !editInRefused
+    }
+
+    /// Checked applications that are installed. Setup Edit In keeps the rest of the list.
+    var editInApps: [EditInApp] {
+        EditInRoster.menu(roster: editInRoster) { bundleID in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+        }
+    }
+
+    /// The open photograph is this file.
+    func editInMatches(_ url: URL?) -> Bool {
+        guard let url, let open = openedFileURL else { return false }
+        return FolderEntry.cacheKey(for: url) == FolderEntry.cacheKey(for: open)
+    }
+
+    private var editInRefused: Bool {
+        MirrorRoster.locked() && !(catalogAssetUID ?? "").isEmpty
     }
 
     /// Asks, then writes the full-size `.zflat` beside the library `.zimg`.
@@ -3509,6 +3600,7 @@ final class EditorModel {
         let relative = catalogRelPath ?? ""
         let catalog = CatalogEditTarget(uid: uid, relativePath: relative)
         let zflat = folder.appendingPathComponent(uid + ".zflat")
+        cancelEditInWatch()
         flattenGeneration += 1
         let generation = flattenGeneration
         let openGen = openGeneration
@@ -3633,6 +3725,7 @@ final class EditorModel {
         let uti = sourceUTI ?? "public.data"
         let relative = catalogRelPath ?? ""
         let catalog = CatalogEditTarget(uid: uid, relativePath: relative)
+        cancelEditInWatch()
         flattenGeneration += 1
         let generation = flattenGeneration
         let openGen = openGeneration
@@ -3714,6 +3807,7 @@ final class EditorModel {
         }
         let parent = catalogRelPath.map { ($0 as NSString).deletingLastPathComponent } ?? ""
         let heading = "Duplicating the photograph"
+        cancelEditInWatch()
         flattenGeneration += 1
         let generation = flattenGeneration
         let openGen = openGeneration
@@ -3908,6 +4002,463 @@ final class EditorModel {
     private func readableFlattenedTIFF() -> URL? {
         guard let uid = catalogAssetUID, !uid.isEmpty, let folder = libraryEditsFolder() else { return nil }
         return FlattenedMaster.tiffURL(uid: uid, editsFolder: folder)
+    }
+
+    /// Opens this photograph when it is not already on screen, then writes that picture to a TIFF.
+    /// Saved adjustments are included. The original file stays.
+    func editInPhoto(at url: URL, app: EditInApp, catalog: CatalogEditTarget?) {
+        if let catalog, MirrorRoster.locked() {
+            presentAlert("The mirror only shows this photograph.")
+            return
+        }
+        if editInRefused, editInMatches(url) {
+            presentAlert("The mirror only shows this photograph.")
+            return
+        }
+        let key = FolderEntry.cacheKey(for: url)
+        if editInMatches(url), proxy != nil, sourceFileURL != nil, !showsVideo, !showsPDFPicker, !editInBusy, !flattenBusy, !exportBusy {
+            if canEditIn, catalogAttachOpenGeneration == nil {
+                revealEditedPhoto(catalog: catalog)
+                editIn(app)
+                return
+            }
+            if catalogAttachOpenGeneration == openGeneration {
+                revealEditedPhoto(catalog: catalog)
+                pendingEditIn = PendingEditIn(app: app, fileKey: key, generation: openGeneration)
+                return
+            }
+        }
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil else {
+            presentAlert("\(app.name) is not installed.")
+            return
+        }
+        openingForEditIn = true
+        pendingEditIn = PendingEditIn(app: app, fileKey: key, generation: 0)
+        revealEditedPhoto(catalog: catalog)
+        if let catalog {
+            openCatalogPhoto(at: url, uid: catalog.uid, relativePath: catalog.relativePath)
+        } else {
+            openSecurityScopedFile(at: url)
+        }
+        if var pending = pendingEditIn {
+            pending.generation = openGeneration
+            pendingEditIn = pending
+        }
+        openingForEditIn = false
+    }
+
+    /// Folder view moves to the photograph Edit In is handing off.
+    private func revealEditedPhoto(catalog: CatalogEditTarget?) {
+        if catalog != nil {
+            UserDefaults.standard.set(false, forKey: "ZImager.serverShowsFolder")
+        } else {
+            showsFolderGrid = false
+        }
+    }
+
+    /// Runs the pending application when this open is the one Edit In asked for.
+    private func continuePendingEditIn(afterOpen generation: Int) {
+        guard let pending = pendingEditIn,
+              pending.generation == generation,
+              generation == openGeneration else { return }
+        guard let open = sourceFileURL, FolderEntry.cacheKey(for: open) == pending.fileKey else {
+            pendingEditIn = nil
+            return
+        }
+        let app = pending.app
+        pendingEditIn = nil
+        editIn(app)
+    }
+
+    /// A `.zimg` opens the original next. That second open keeps the pending application.
+    private func reopenKeepingEditIn(at url: URL, keepLoadedLog: Bool) {
+        if pendingEditIn != nil {
+            openingForEditIn = true
+            pendingEditIn?.fileKey = FolderEntry.cacheKey(for: url)
+        }
+        openSecurityScopedFile(at: url, keepLoadedLog: keepLoadedLog)
+        if var pending = pendingEditIn, openingForEditIn {
+            pending.generation = openGeneration
+            pendingEditIn = pending
+        }
+        openingForEditIn = false
+    }
+
+    /// Writes the picture on screen to a TIFF and opens that copy. The original file stays.
+    func editIn(_ app: EditInApp) {
+        guard canEditIn, let source = sourceFileURL else { return }
+        if editInRefused {
+            presentAlert("The mirror only shows this photograph.")
+            return
+        }
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil else {
+            presentAlert("\(app.name) is not installed.")
+            return
+        }
+        guard let session = makeEditInSession(appName: app.name, source: source) else { return }
+        commitOpenDrafts()
+        cancelTouchupQueue()
+        let state = log.state
+        let pixels = editInPixels(source: source)
+        let depth = app.bitDepth
+        let heading = "Preparing \(app.name)"
+        let watched = session.place.watched
+        let libraryPlace = session.place.isLibrary
+        let bundleID = app.bundleID
+        let appName = app.name
+        cancelEditInWatch()
+        let generation = editInGeneration
+        let openGen = openGeneration
+        editInBusy = true
+        editInMeter = true
+        touchupMeter = TouchupMeter(title: heading, done: 0, total: 0, fraction: nil)
+        Task {
+            let outcome: Result<EditInStamp, Error> = await Task.detached {
+                do {
+                    _ = try FlattenWriter.produce(
+                        pixels: pixels,
+                        depthFrom: source,
+                        state: state,
+                        tiff: watched,
+                        heading: heading,
+                        bitDepth: depth,
+                        writing: "Writing the TIFF"
+                    ) { title, done, total, fraction in
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                guard self.editInGeneration == generation, self.editInBusy else { return }
+                                self.editInMeter = true
+                                self.touchupMeter = TouchupMeter(
+                                    title: title,
+                                    done: done,
+                                    total: total,
+                                    fraction: fraction
+                                )
+                            }
+                        }
+                    }
+                    guard let stamp = EditInStamp.read(watched) else {
+                        throw EditInError.cannotRead(watched.lastPathComponent)
+                    }
+                    return .success(stamp)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard self.editInGeneration == generation, self.openGeneration == openGen else { return }
+            self.editInBusy = false
+            self.editInMeter = false
+            self.touchupMeter = nil
+            switch outcome {
+            case .failure(let error):
+                self.presentAlert(error.localizedDescription)
+            case .success(let stamp):
+                self.previewBanner = "Opened in \(appName)."
+                if !libraryPlace {
+                    self.reloadFolderListing()
+                }
+                self.openEditInFile(watched, bundleID: bundleID, name: appName)
+                self.watchEditIn(session, baseline: stamp, generation: generation, openGeneration: openGen)
+            }
+        }
+    }
+
+    func showEditInSetup() {
+        showsEditInSetup = true
+    }
+
+    func setEditInEnabled(_ bundleID: String, _ enabled: Bool) {
+        editInRoster = EditInRoster.toggling(bundleID, enabled: enabled, in: editInRoster)
+        EditInRoster.store(editInRoster)
+    }
+
+    func removeEditInApp(_ bundleID: String) {
+        editInRoster = EditInRoster.removing(bundleID, from: editInRoster)
+        EditInRoster.store(editInRoster)
+    }
+
+    /// Adds an application to the Edit In list. It does not open the photograph.
+    func addEditInApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.message = "Choose an application to add to Edit In."
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let id = Bundle(url: url)?.bundleIdentifier, EditInRoster.isBundleID(id) else {
+            presentAlert("That application has no bundle id.")
+            return
+        }
+        let name = EditInRoster.cleanName(FileManager.default.displayName(atPath: url.path))
+        let app = EditInApp(bundleID: id, name: name, bitDepth: EditInApp.depth(for: id))
+        editInRoster = EditInRoster.adding(app, to: editInRoster)
+        EditInRoster.store(editInRoster)
+    }
+
+    /// Stores a file the other application saved under a different name.
+    func importEditedFile() {
+        guard canEditIn, let source = sourceFileURL else { return }
+        if editInRefused {
+            presentAlert("The mirror only shows this photograph.")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = EditInFile.importTypes
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the TIFF, JPEG, PNG, or HEIC the other application saved."
+        panel.prompt = "Import"
+        guard panel.runModal() == .OK, let picked = panel.url else { return }
+        guard let session = makeEditInSession(appName: picked.lastPathComponent, source: source) else { return }
+        cancelEditInWatch()
+        let generation = editInGeneration
+        let openGen = openGeneration
+        if session.place.isLibrary {
+            editInBusy = true
+            Task {
+                let stored = await self.adoptLibraryEdit(
+                    session,
+                    file: picked,
+                    generation: generation,
+                    openGeneration: openGen,
+                    banner: "Saved \(picked.lastPathComponent)."
+                )
+                if !stored, self.editInGeneration == generation {
+                    self.editInBusy = false
+                }
+            }
+            return
+        }
+        let sibling = session.place.watched
+        let name = sibling.lastPathComponent
+        editInBusy = true
+        Task {
+            let outcome: Result<Void, Error> = await Task.detached {
+                do {
+                    try EditInFile.storeDisk(imported: picked, sibling: sibling)
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard self.editInGeneration == generation, self.openGeneration == openGen else { return }
+            self.editInBusy = false
+            switch outcome {
+            case .failure(let error):
+                self.presentAlert(error.localizedDescription)
+            case .success:
+                self.previewBanner = "Saved \(name)."
+                self.reloadFolderListing()
+            }
+        }
+    }
+
+    /// Stops the watch. A TIFF that is still being rendered keeps its own result when it finishes.
+    private func cancelEditInWatch() {
+        editInGeneration += 1
+        editInWatch?.cancel()
+        editInWatch = nil
+        editInBusy = false
+        if editInMeter {
+            editInMeter = false
+            touchupMeter = nil
+        }
+    }
+
+    private struct EditInSession {
+        var appName: String
+        var place: EditInPlace
+        var catalog: CatalogEditTarget?
+        var digest: String?
+        var byteCount: Int?
+        var uti: String
+        var sourceKey: String
+        var file: URL
+        var zimg: URL?
+        var helper: HelperClient?
+    }
+
+    /// Library photographs go to `.zimage/edits`. Disk photographs go beside the original.
+    private func makeEditInSession(appName: String, source: URL) -> EditInSession? {
+        let place: EditInPlace
+        var catalog: CatalogEditTarget?
+        var digest = sourceDigest
+        var count = sourceByteCount
+        var zimg: URL?
+        if let uid = catalogAssetUID, !uid.isEmpty {
+            guard let folder = makeLibraryEditsFolder() else {
+                presentAlert("Edit In could not prepare the library edits folder.")
+                return nil
+            }
+            let prepared = prepareLibraryFlatten()
+            guard prepared.ready,
+                  let readyUID = catalogAssetUID, !readyUID.isEmpty,
+                  let readyDigest = sourceDigest,
+                  let readyCount = sourceByteCount,
+                  let made = EditInPlace.make(source: source, editsFolder: folder, uid: readyUID) else {
+                presentAlert("This photograph has no library record yet.")
+                return nil
+            }
+            place = made
+            digest = readyDigest
+            count = readyCount
+            catalog = CatalogEditTarget(uid: readyUID, relativePath: catalogRelPath ?? "")
+            zimg = folder.appendingPathComponent(readyUID + ".zimg")
+        } else {
+            guard let made = EditInPlace.make(source: source, editsFolder: nil, uid: nil) else {
+                presentAlert("Edit In could not name the TIFF beside this photograph.")
+                return nil
+            }
+            place = made
+        }
+        return EditInSession(
+            appName: appName,
+            place: place,
+            catalog: catalog,
+            digest: digest,
+            byteCount: count,
+            uti: sourceUTI ?? "public.data",
+            sourceKey: sourceKey(source),
+            file: source,
+            zimg: zimg,
+            helper: editorHelper ?? EditorHelper.client()
+        )
+    }
+
+    /// The existing flattened TIFF when this photograph has one. Otherwise the original file.
+    private func editInPixels(source: URL) -> URL {
+        if let uid = catalogAssetUID, let edits = libraryEditsFolder() {
+            let zflat = edits.appendingPathComponent(uid + ".zflat")
+            if FileManager.default.isReadableFile(atPath: zflat.path) { return zflat }
+        }
+        return source
+    }
+
+    private func openEditInFile(_ url: URL, bundleID: String, name: String) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            presentAlert("\(name) is not installed.")
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
+    }
+
+    private func watchEditIn(_ session: EditInSession, baseline: EditInStamp, generation: Int, openGeneration openGen: Int) {
+        editInWatch?.cancel()
+        var seen = baseline
+        editInWatch = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: EditInWatch.pollNanoseconds)
+                guard !Task.isCancelled, generation == self.editInGeneration, openGen == self.openGeneration else { return }
+                guard let first = EditInStamp.read(session.place.watched), first != seen else { continue }
+                try? await Task.sleep(nanoseconds: EditInWatch.settleNanoseconds)
+                guard !Task.isCancelled, generation == self.editInGeneration, openGen == self.openGeneration else { return }
+                guard let second = EditInStamp.read(session.place.watched),
+                      let next = EditInWatch.settled(previous: seen, first: first, second: second) else { continue }
+                let stored = await self.adoptWatchedEdit(session, generation: generation, openGeneration: openGen)
+                if stored {
+                    seen = next
+                }
+            }
+        }
+    }
+
+    /// A library save replaces the flattened master. A disk save is the sibling itself.
+    private func adoptWatchedEdit(_ session: EditInSession, generation: Int, openGeneration openGen: Int) async -> Bool {
+        if session.place.isLibrary {
+            return await adoptLibraryEdit(
+                session,
+                file: session.place.watched,
+                generation: generation,
+                openGeneration: openGen,
+                banner: "Saved in \(session.appName)."
+            )
+        }
+        guard EditInFile.isImage(session.place.watched) else {
+            if self.openGeneration == openGen {
+                self.previewBanner = EditInError.stillWriting.localizedDescription
+            }
+            return false
+        }
+        if self.openGeneration == openGen {
+            self.previewBanner = "Saved \(session.place.watched.lastPathComponent)."
+        }
+        reloadFolderListing()
+        return true
+    }
+
+    /// Copies a TIFF onto `.zflat`. Another still is written as an LZW TIFF first. The edit list is cleared.
+    private func adoptLibraryEdit(
+        _ session: EditInSession,
+        file: URL,
+        generation: Int,
+        openGeneration openGen: Int,
+        banner: String
+    ) async -> Bool {
+        guard let catalog = session.catalog,
+              let digest = session.digest,
+              let count = session.byteCount,
+              let zimg = session.zimg,
+              case .library(_, let master) = session.place else { return false }
+        let key = session.sourceKey
+        invalidateEditSaves(for: key)
+        let uti = session.uti
+        let sourceFile = session.file
+        let helper = session.helper
+        editInBusy = true
+        let outcome: Result<FlattenWriter.Product, Error> = await Task.detached {
+            do {
+                let product = try EditInFile.libraryMaster(handoff: file, master: master)
+                let document = try SaveEdits.catalogBytes(
+                    log: HistoryLog(),
+                    blake3: digest,
+                    byteSize: count,
+                    uti: uti,
+                    assetUID: catalog.uid,
+                    relativePathHint: catalog.relativePath,
+                    previewJPEG: product.previewJPEG
+                )
+                let zjpg = master.deletingLastPathComponent().appendingPathComponent(catalog.uid + ".zjpg")
+                try product.workingJPEG.write(to: zjpg, options: .atomic)
+                try document.write(to: zimg, options: .atomic)
+                return .success(product)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        let current = self.editInGeneration == generation
+        if current {
+            self.editInBusy = false
+        }
+        switch outcome {
+        case .failure(let error):
+            if self.openGeneration == openGen {
+                self.previewBanner = error.localizedDescription
+            }
+            return false
+        case .success(let product):
+            self.finishFlatten(
+                product,
+                catalog: catalog,
+                digest: digest,
+                count: count,
+                uti: uti,
+                sourceKey: key,
+                openGeneration: openGen,
+                zimg: zimg,
+                file: sourceFile,
+                helper: helper
+            )
+            if self.openGeneration == openGen {
+                self.previewBanner = banner
+            }
+            return true
+        }
     }
 
     /// Returns the open photograph to the start. Each edit stays on the redo stack.
@@ -5931,6 +6482,9 @@ struct Chrome: View {
             model.discardFolderExportRequest()
         }) {
             ExportPanel(model: model)
+        }
+        .sheet(isPresented: $model.showsEditInSetup) {
+            EditInSetupPanel(model: model)
         }
     }
 

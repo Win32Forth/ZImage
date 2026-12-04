@@ -1164,6 +1164,21 @@ struct FolderBrowser: View {
                     }
                 }
             }
+            if !entry.isVideo, !entry.isDirectory {
+                Menu("Edit In") {
+                    EditInMenuButtons(
+                        model: model,
+                        appsEnabled: true,
+                        importEnabled: model.canEditIn && model.editInMatches(entry.url),
+                        choose: { app in
+                            model.selectFolderEntry(entry, shift: false)
+                            model.editInPhoto(at: entry.url, app: app, catalog: nil)
+                        }
+                    )
+                }
+                .accessibilityIdentifier("Edit In")
+                .help("Setup chooses the applications. This photograph is opened, then written to a TIFF. The original stays.")
+            }
             if !entry.isDirectory, !model.showsDiskMergePreview {
                 Button(LibraryItemMenu.rename) {
                     renameName = entry.name

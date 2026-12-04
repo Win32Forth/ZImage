@@ -260,6 +260,13 @@ struct LibraryGrid: View {
             .accessibilityHidden(text.isEmpty)
     }
 
+    /// A still with a file can be handed to another application. A PDF opens in the page picker instead.
+    private func editInOffered(_ asset: LibraryAsset) -> Bool {
+        guard browser.isSettingsStill(asset) else { return false }
+        if asset.mediaClass?.lowercased() == "pdf" || asset.ext?.lowercased() == "pdf" { return false }
+        return true
+    }
+
     private func cell(_ asset: LibraryAsset) -> some View {
         let item = browser.cells[asset.uid]
         let selected = browser.selectedUIDs.contains(asset.uid)
@@ -348,6 +355,26 @@ struct LibraryGrid: View {
                         .disabled(target.isZImage && !browser.canOpenInEditor(asset))
                     }
                 }
+            }
+            if !browser.isVideo(asset), !browser.isMirror, editInOffered(asset) {
+                Menu("Edit In") {
+                    EditInMenuButtons(
+                        model: model,
+                        appsEnabled: true,
+                        importEnabled: model.canEditIn && model.editInMatches(browser.fileURL(for: asset)),
+                        choose: { app in
+                            guard let url = browser.fileURL(for: asset), let relative = asset.relPath else { return }
+                            browser.selectedUID = asset.uid
+                            model.editInPhoto(
+                                at: url,
+                                app: app,
+                                catalog: CatalogEditTarget(uid: asset.uid, relativePath: relative)
+                            )
+                        }
+                    )
+                }
+                .accessibilityIdentifier("Edit In")
+                .help("Setup chooses the applications. This photograph is opened, then written to a TIFF. The original stays.")
             }
             if !browser.isMirror && !model.showsServerMergePreview {
                 Button(LibraryItemMenu.rename) {

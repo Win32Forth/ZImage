@@ -47,6 +47,7 @@ final class ZImageAppDelegate: NSObject, NSApplicationDelegate {
 struct ZImagerApp: App {
     @NSApplicationDelegateAdaptor(ZImageAppDelegate.self) private var appDelegate
     @State private var model = EditorModel()
+    @State private var updates = AppUpdateController()
     @State private var browser: LibraryBrowser
     @AppStorage("ZImager.sourceMode") private var sourceMode = "disk"
     @AppStorage("ZImager.serverShowsFolder") private var serverShowsFolder = true
@@ -81,6 +82,19 @@ struct ZImagerApp: App {
                         UserDefaults.standard.set(false, forKey: "ZImager.serverShowsFolder")
                     }
                     Task { await model.refreshHelper() }
+                    updates.checkOnLaunch()
+                }
+                .sheet(isPresented: Binding(
+                    get: { updates.showsPanel },
+                    set: { presented in
+                        if presented {
+                            updates.showsPanel = true
+                        } else {
+                            updates.dismiss()
+                        }
+                    }
+                )) {
+                    AppUpdatePanel(updates: updates)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .zimageExternalFile)) { _ in
                     let opening = ExternalFileOpen.hasPending
@@ -92,6 +106,10 @@ struct ZImagerApp: App {
         }
         .handlesExternalEvents(matching: [])
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.checkFromMenu() }
+                    .accessibilityIdentifier("Check for Updates")
+            }
             CommandGroup(after: .newItem) {
                 Button("Open File…") {
                     UserDefaults.standard.set("disk", forKey: "ZImager.sourceMode")
@@ -113,6 +131,15 @@ struct ZImagerApp: App {
                         .disabled(!SaveEdits.isEnabled(helperUp: model.helperUp, assetUID: model.catalogAssetUID, mirrorLocked: MirrorRoster.locked()))
                 }
                 Button("Export…") { model.showExportPanel() }
+                Menu("Edit In") {
+                    EditInMenuButtons(
+                        model: model,
+                        appsEnabled: canChooseEditInApp,
+                        importEnabled: model.canEditIn && !mirrorImage,
+                        choose: { app in editInFromMenu(app) }
+                    )
+                }
+                .accessibilityIdentifier("Edit In")
             }
             CommandGroup(replacing: .printItem) {
                 Button("Print…") { printCommand() }
@@ -233,6 +260,51 @@ struct ZImagerApp: App {
     private var showingFolder: Bool {
         if sourceMode == "server" { return serverShowsFolder }
         return model.showsFolderGrid
+    }
+
+    /// The mirror shows a photograph and does not hand it to another application.
+    private var serverMirror: Bool {
+        sourceMode == "server" && MirrorRoster.locked()
+    }
+
+    /// A checked application can edit the open photograph, or the still selected in the folder.
+    private var canChooseEditInApp: Bool {
+        if serverMirror { return false }
+        if showingFolder, fileMenuEditTarget() != nil { return true }
+        return model.canEditIn
+    }
+
+    private struct FileMenuEditTarget {
+        var url: URL
+        var catalog: CatalogEditTarget?
+    }
+
+    /// The folder still the File menu edits. Image view uses the open photograph instead.
+    private func fileMenuEditTarget() -> FileMenuEditTarget? {
+        guard showingFolder else { return nil }
+        if sourceMode == "server" {
+            guard let asset = browser.primarySettingsStill(),
+                  let url = browser.fileURL(for: asset),
+                  let relative = asset.relPath,
+                  asset.mediaClass?.lowercased() != "pdf",
+                  asset.ext?.lowercased() != "pdf" else { return nil }
+            return FileMenuEditTarget(
+                url: url,
+                catalog: CatalogEditTarget(uid: asset.uid, relativePath: relative)
+            )
+        }
+        guard let url = model.primaryFolderStillURL(),
+              url.pathExtension.lowercased() != "pdf" else { return nil }
+        return FileMenuEditTarget(url: url, catalog: nil)
+    }
+
+    private func editInFromMenu(_ app: EditInApp) {
+        guard canChooseEditInApp else { return }
+        if showingFolder, let target = fileMenuEditTarget() {
+            model.editInPhoto(at: target.url, app: app, catalog: target.catalog)
+            return
+        }
+        model.editIn(app)
     }
 
     /// One still can be copied in Folder view. Image view copies the open photo.

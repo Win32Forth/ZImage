@@ -14,6 +14,48 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-04 — ZImager 1.9.3 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-1.9.3-macOS.dmg` and GitHub release v1.9.3.
+- Notes: The disk image is `Releases/ZImager-1.9.3-macOS.dmg`, sha256 `e384b6779b379ac1e647fbb5fa715bf7e3e736521a1b8b7ec7e100fdf9024558`, 33184047 bytes. It contains `ZImager.app` and `README.txt`. The helper is inside the app. The image stays out of git. The text is `Releases/ZImager-1.9.3-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `be2a84c3-484f-48d5-ae49-a10d428a97ba` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. Marketing version 1.9.3 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. This image adds Edit In, Setup Edit In, the GitHub update check, the application icon, folder drops, Open in Finder, and Remove from Library naming.
+
+## 2026-12-04 — ZImager has an application icon
+
+- Status: done
+- Scope: App icon.
+- Notes: The application icon is the supplied square picture, with ZIMAGER across the top. The asset catalog holds the ten macOS sizes from 16 through 1024. The picture stays square. macOS rounds the corners when it draws the icon. The corners of that mask leave the word intact. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
+## 2026-12-04 — ZImager checks GitHub for a newer release
+
+- Status: done
+- Scope: ZImager menu.
+- Notes: ZImager asks GitHub for the latest release when it opens, and from Check for Updates on the ZImager menu. A newer release offers Install and Later. Install downloads the one `ZImager-<version>-macOS.dmg`, checks the file size and the GitHub sha256, mounts the image read-only, and requires one notarized ZImager signed by Thomas Zimmer. The new copy replaces this application when this copy is the installed Developer ID application. A copy launched from Xcode or from the disk image stays where it is. The new application is put in Applications, or in Applications in the home folder when Applications cannot be written. ZImager then quits and the new copy opens. The server helper is left as it is. A check at launch stays quiet when GitHub cannot be reached. Check for Updates says why. The comparison uses the marketing version. 1.10.0 is newer than 1.9.10. 1.9 and 1.9.0 are the same release. The published 1.9.2 disk image does not include this check. It starts after a later release that includes it is installed. The helper is unchanged. EditForth is later.
+
+## 2026-12-04 — Edit In can start from the folder
+
+- Status: done
+- Scope: Edit In menu.
+- Notes: A checked application in Edit In can be chosen from the File menu and from a still's context menu. On the folder grid that choice opens the photograph, including its saved adjustments, and then writes the TIFF. The File menu uses the selected still. Import Edited File stays off until a photograph is open. Setup Edit In stays available. The mirror does not offer the edit. The helper is unchanged. The 1.9.2 disk image does not include this.
+
+## 2026-12-04 — Setup Edit In stays available
+
+- Status: done
+- Scope: Edit In menu.
+- Notes: Open In and Edit In are different. Open In hands the original file to another application and does not bring it back. Edit In writes a TIFF copy. Setup Edit In stays available on the File menu and on a still's context menu when no photograph is open. The application names and Import Edited File stay off until the open photograph can be edited. The helper is unchanged. The 1.9.2 disk image does not include this.
+
+## 2026-12-04 — Setup Edit In chooses which applications appear
+
+- Status: done
+- Scope: Edit In menu.
+- Notes: Setup Edit In replaces Other App. The dialog lists each application with a check and a trash can. A check controls the menu. The trash can removes that application from the list. Add Application puts another application on the list. The five editors still start the list when they are installed, until one is removed. A removed application stays removed. GIMP stays 8-bit sRGB. The others stay 16-bit Display P3. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
+## 2026-12-03 — Edit In sends one photograph to another application
+
+- Status: done
+- Scope: File menu, and the context menu of the open photograph.
+- Notes: Edit In writes the picture on screen, including the adjustments, to a new LZW TIFF and opens that copy. The original file stays. A library photograph is handed off as `.zimage/edits/<uid>.zedit.tiff`. When the other application saves that file, ZImager stores it as the flattened master `<uid>.zflat` and clears the edit list. A TIFF is copied. A JPEG, PNG, or HEIC is written as a TIFF first. A disk photograph is handed off as `{name} edited.tiff` beside the original, and that file is the saved copy. A later Edit In overwrites the same TIFF. The save is noticed from the file size and modification time after the file has stayed still for a moment. Import Edited File stores a TIFF, JPEG, PNG, or HEIC the same way when the application used Save As. The menu lists Affinity, GIMP, PhotoScape X, Polarr Pro, and RAW Power when they are installed. GIMP receives an 8-bit sRGB TIFF. The others receive a 16-bit Display P3 TIFF. Other App remembers another application. The mirror does not offer Edit In. Open In is unchanged and does not reimport. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
 ## 2026-12-03 — Drop copies photos into the open Server folder
 
 - Status: done
