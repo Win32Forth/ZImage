@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -183,22 +184,43 @@ enum LibraryFolderRenameFollow: Equatable, Sendable {
     case unsettled
 }
 
-/// Right-click Rename on one folder row.
+/// Right-click commands for one folder row. Rename stays first. Open in Finder follows it.
+enum FolderTreeMenu {
+    static let openInFinder = "Open in Finder"
+
+    /// A folder that cannot be renamed still opens in Finder.
+    static func titles(renameAllowed: Bool) -> [String] {
+        var titles: [String] = []
+        if renameAllowed {
+            titles.append(LibraryItemMenu.rename)
+        }
+        titles.append(openInFinder)
+        return titles
+    }
+
+    /// Opens that folder in Finder.
+    static func open(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+}
+
+/// Right-click Rename on one folder row, then Open in Finder.
 struct FolderRenameMenu: ViewModifier {
     var allowed: Bool
     var enabled: Bool
     var start: () -> Void
+    var openInFinder: () -> Void
 
     func body(content: Content) -> some View {
-        if allowed {
-            content.contextMenu {
+        content.contextMenu {
+            if allowed {
                 Button(LibraryItemMenu.rename, action: start)
                     .disabled(!enabled)
                     .accessibilityIdentifier("Rename folder")
                     .help("Gives this folder a new name in the same place.")
             }
-        } else {
-            content
+            Button(FolderTreeMenu.openInFinder, action: openInFinder)
+                .accessibilityIdentifier("Open folder in Finder")
         }
     }
 }

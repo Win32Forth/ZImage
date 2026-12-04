@@ -6585,7 +6585,7 @@ struct Chrome: View {
                     Text(note)
                         .font(.system(size: 13))
                         .foregroundStyle(ChromePalette.ink)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.tail)
                         .accessibilityIdentifier("Library notice")
                 }

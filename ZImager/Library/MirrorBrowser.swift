@@ -677,10 +677,11 @@ extension LibraryBrowser {
     enum MirrorPark: Equatable {
         case none
         case parked
-        case stayed
+        case stayed(RemovalStayReason)
     }
 
     /// Moves the matching mirror file into Photos/_Removed. A recovered beside-name parks the mirror original.
+    /// A path with no catalog row is skipped. The first real failure is the reason the line reports.
     func parkMirrorCopy(of relative: String) async -> MirrorPark {
         let recovered = MirrorLedger.load()
         let paths = MirrorLedger.pathsToPark(main: relative, recovered: recovered)
@@ -688,26 +689,38 @@ extension LibraryBrowser {
         let servers = HelperServerList.load(defaults: .standard)
         guard let mirror = MirrorRoster.mirrorRow(in: servers) else { return .none }
         defer { MirrorLedger.forget(main: relative) }
-        guard let client = pinnedClient(host: mirror.host) else { return .stayed }
+        guard let client = pinnedClient(host: mirror.host) else { return .stayed(.unreachable) }
         var parked = 0
-        var missed = 0
+        var missed: RemovalStayReason?
         for path in paths {
+            let page: LibraryPage
             do {
-                let page = try await client.assets(matching: path)
-                guard let uid = page.rows.first(where: { $0.relPath?.caseInsensitiveCompare(path) == .orderedSame })?.uid else {
-                    continue
+                page = try await client.assets(matching: path)
+            } catch {
+                if missed == nil {
+                    missed = RemovalCopy.reason(from: error, copying: false)
                 }
+                continue
+            }
+            guard let uid = page.rows.first(where: { $0.relPath?.caseInsensitiveCompare(path) == .orderedSame })?.uid else {
+                continue
+            }
+            do {
                 let reply = try await client.removeFromLibrary(uid: uid)
-                if reply.error != nil {
-                    missed += 1
+                if let token = reply.error {
+                    if missed == nil {
+                        missed = RemovalCopy.reason(token: token)
+                    }
                 } else {
                     parked += 1
                 }
             } catch {
-                missed += 1
+                if missed == nil {
+                    missed = RemovalCopy.reason(from: error, copying: true)
+                }
             }
         }
-        if missed > 0 { return .stayed }
+        if let missed { return .stayed(missed) }
         if parked > 0 { return .parked }
         return .none
     }

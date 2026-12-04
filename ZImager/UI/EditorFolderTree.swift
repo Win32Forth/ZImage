@@ -169,10 +169,15 @@ struct EditorFolderTree: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .modifier(FolderRenameMenu(allowed: canRename(node.url), enabled: folderRenameEnabled) {
-                renameName = node.name
-                renameURL = node.url
-            })
+            .modifier(FolderRenameMenu(
+                allowed: canRename(node.url),
+                enabled: folderRenameEnabled,
+                start: {
+                    renameName = node.name
+                    renameURL = node.url
+                },
+                openInFinder: { FolderTreeMenu.open(node.url) }
+            ))
         }
         .font(.system(size: 13))
         .foregroundStyle(ChromePalette.ink)
@@ -183,10 +188,15 @@ struct EditorFolderTree: View {
         .background(selected ? ChromePalette.listSelected : ChromePalette.listWash)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(node.name)
-        .modifier(FolderRenameMenu(allowed: canRename(node.url), enabled: folderRenameEnabled) {
-            renameName = node.name
-            renameURL = node.url
-        })
+        .modifier(FolderRenameMenu(
+            allowed: canRename(node.url),
+            enabled: folderRenameEnabled,
+            start: {
+                renameName = node.name
+                renameURL = node.url
+            },
+            openInFinder: { FolderTreeMenu.open(node.url) }
+        ))
     }
 
     private var folderRenameEnabled: Bool {

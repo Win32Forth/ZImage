@@ -1461,6 +1461,10 @@ final class LibraryBrowser {
         rows = (stills + videos).sorted { left, right in
             (left.relPath ?? left.uid).localizedStandardCompare(right.relPath ?? right.uid) == .orderedAscending
         }
+        // A click during the load said the page was empty. The photos have now arrived.
+        if notice == FolderPageRescan.emptyNotice, !rows.isEmpty {
+            notice = nil
+        }
     }
 
     /// Drops an unfinished count so the next open reads the folder again.
@@ -2346,17 +2350,96 @@ final class LibraryBrowser {
         rescanFolderInFull()
     }
 
+    /// The open folder, including a catalog spelling that differs only by case.
+    private func showsFolder(_ folder: String) -> Bool {
+        displayFolder.caseInsensitiveCompare(folder) == .orderedSame
+    }
+
+    /// Copies dropped photos and PDFs into the folder on screen, then lists those files.
+    /// The file that was dropped stays in its original place.
+    func importDroppedFiles(_ urls: [URL]) {
+        guard !isMirror else {
+            notice = FolderDrop.mirrorNotice
+            return
+        }
+        guard librarySection == "Photos" else { return }
+        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
+            notice = FolderDrop.busyNotice
+            return
+        }
+        let folder = displayFolder
+        guard DisplayFolder.needle(folder) != nil else {
+            notice = DisplayFolder.outsidePhotos
+            return
+        }
+        moveBusy = true
+        notice = "Copying into \(folder)."
+        let root = libraryRoot
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) {
+                FolderDrop.copy(urls: urls, libraryRoot: root, folder: folder)
+            }.value
+            moveBusy = false
+            let line = FolderDrop.finished(folder: folder, outcome: outcome)
+            guard !outcome.copied.isEmpty else {
+                notice = line
+                return
+            }
+            for relative in outcome.copied {
+                mirrorCopiedPhoto(relative: relative)
+            }
+            await catalogDroppedFiles(outcome.copied, folder: folder, line: line)
+        }
+    }
+
+    /// Lists the files just copied. A full folder walk is not started.
+    private func catalogDroppedFiles(_ paths: [String], folder: String, line: String) async {
+        guard let generation = beginRescan(folder: folder) else {
+            notice = line + " " + FolderDrop.catalogNotice
+            return
+        }
+        resetFolderPages()
+        let ok = await runFolderRescan(
+            generation: generation,
+            folder: folder,
+            announce: false,
+            reloadGrid: true,
+            pagePaths: paths
+        )
+        guard generation == rescanGeneration else { return }
+        if ok {
+            finishRescan(generation: generation, notice: line)
+            guard showsFolder(folder) else { return }
+            await showLastFolderPage()
+            if let path = paths.last,
+               let asset = rows.first(where: { $0.relPath == path }) {
+                selectRow(asset.uid, shift: false, order: rows.map(\.uid))
+            }
+        } else {
+            finishRescan(generation: generation, notice: line + " " + FolderDrop.catalogNotice)
+        }
+    }
+
     /// Checks the photos on this page. It does not walk the folder or its subfolders.
     func rescanDisplayFolder() {
         let folder = displayFolder
-        let paths = FolderPageRescan.paths(folder: folder, relPaths: rows.compactMap(\.relPath))
-        guard !paths.isEmpty else {
+        switch FolderPageRescan.decide(
+            folder: folder,
+            relPaths: rows.compactMap(\.relPath),
+            counting: folderPageCounting
+        ) {
+        case .scan(let prefix, let paths):
+            guard let generation = beginRescan(folder: prefix) else { return }
+            Task { await runFolderRescan(generation: generation, folder: prefix, pagePaths: paths) }
+        case .wait:
+            return
+        case .empty:
             guard !rescanBusy, !removalBusy, !dateBusy, !organizeBusy, !cleanBusy, !moveBusy, !mergeBusy else { return }
             notice = FolderPageRescan.emptyNotice
-            return
+        case .outside:
+            guard !rescanBusy, !removalBusy, !dateBusy, !organizeBusy, !cleanBusy, !moveBusy, !mergeBusy else { return }
+            notice = FolderPageRescan.outsideNotice
         }
-        guard let generation = beginRescan(folder: folder) else { return }
-        Task { await runFolderRescan(generation: generation, folder: folder, pagePaths: paths) }
     }
 
     /// Walks the open folder and its subfolders. Delete ALL uses this so parked rows past the page are dropped.
@@ -2467,7 +2550,7 @@ final class LibraryBrowser {
             }
             return false
         }
-        if reloadGrid, displayFolder == folder {
+        if reloadGrid, showsFolder(folder) {
             await reload(media: "photo")
         }
         if announce {
@@ -2500,7 +2583,7 @@ final class LibraryBrowser {
                 guard generation == rescanGeneration else { return false }
                 applyRescanMeter(status, folder: folder)
                 let changed = status.added != lastAdded || status.removed != lastRemoved
-                if reloadGrid, changed, displayFolder == folder, Date().timeIntervalSince(lastReload) > 2 {
+                if reloadGrid, changed, showsFolder(folder), Date().timeIntervalSince(lastReload) > 2 {
                     lastAdded = status.added
                     lastRemoved = status.removed
                     lastReload = Date()
@@ -2510,7 +2593,7 @@ final class LibraryBrowser {
                     try? await Task.sleep(for: .milliseconds(500))
                     continue
                 }
-                if reloadGrid, displayFolder == folder {
+                if reloadGrid, showsFolder(folder) {
                     await reload(media: "photo")
                 }
                 if status.runState == "failed" {
@@ -3030,6 +3113,7 @@ final class LibraryBrowser {
     }
 
     /// Journal-moves each file into Photos/_Removed, one at a time. A failure leaves that file in place.
+    /// One file that is still copying does not cancel the rest of the selection.
     func removeFromLibrary(_ assets: [LibraryAsset]) async {
         guard !assets.isEmpty, !removalBusy, !dateBusy, !organizeBusy, !cleanBusy, !rescanBusy, !moveBusy, !mergeBusy else { return }
         removalBusy = true
@@ -3037,46 +3121,72 @@ final class LibraryBrowser {
         var moved = 0
         var stayed = 0
         var mirrorParked = 0
-        var mirrorStayed = 0
+        var stayName = ""
+        var stayReason: RemovalStayReason?
+        var mirrorName = ""
+        var mirrorReason: RemovalStayReason?
         let total = assets.count
         for (index, asset) in assets.enumerated() {
-            notice = "Moving \(index + 1) of \(total) to Photos/_Removed."
+            let name = filename(for: asset)
+            notice = RemovalCopy.progress(index: index + 1, total: total, name: name)
             await Task.yield()
             do {
                 let reply = try await client.removeFromLibrary(uid: asset.uid)
-                if reply.error != nil {
+                if let token = reply.error {
                     stayed += 1
+                    if stayReason == nil {
+                        stayName = name
+                        stayReason = RemovalCopy.reason(token: token)
+                    }
                 } else {
                     moved += 1
                     if !isMirror, let rel = asset.relPath {
-                        notice = "Moving the mirror copy to Photos/_Removed."
+                        notice = RemovalCopy.mirrorProgress(name: name)
+                        await Task.yield()
                         switch await parkMirrorCopy(of: rel) {
-                        case .parked: mirrorParked += 1
-                        case .stayed: mirrorStayed += 1
-                        case .none: break
+                        case .parked:
+                            mirrorParked += 1
+                        case .stayed(let reason):
+                            if mirrorReason == nil {
+                                mirrorName = name
+                                mirrorReason = reason
+                            }
+                        case .none:
+                            break
                         }
                     }
                 }
-            } catch {
+            } catch is CancellationError {
                 stayed += total - moved - stayed
+                if stayReason == nil {
+                    stayName = name
+                    stayReason = .unreachable
+                }
                 break
+            } catch let url as URLError where url.code == .cancelled {
+                stayed += total - moved - stayed
+                if stayReason == nil {
+                    stayName = name
+                    stayReason = .unreachable
+                }
+                break
+            } catch {
+                stayed += 1
+                if stayReason == nil {
+                    stayName = name
+                    stayReason = RemovalCopy.reason(from: error, copying: true)
+                }
             }
         }
-        if stayed == 0 && mirrorStayed == 0 {
-            if mirrorParked > 0 {
-                notice = moved == 1
-                    ? "Moved to Photos/_Removed on the main server and the mirror."
-                    : "Moved \(moved) files to Photos/_Removed on the main server and the mirror."
-            } else {
-                notice = moved == 1 ? "Moved to Photos/_Removed." : "Moved \(moved) files to Photos/_Removed."
-            }
-        } else if moved == 0 {
-            notice = total == 1 ? "The file stayed in the library." : "The files stayed in the library."
-        } else if mirrorStayed > 0 && stayed == 0 {
-            notice = "Moved to Photos/_Removed. The mirror copy stayed."
-        } else {
-            notice = "\(moved) moved to Photos/_Removed. \(stayed) stayed in the library."
-        }
+        notice = RemovalCopy.finished(
+            moved: moved,
+            stayed: stayed,
+            mirrorParked: mirrorParked,
+            name: stayName,
+            reason: stayReason,
+            mirrorName: mirrorName,
+            mirrorReason: mirrorReason
+        )
         await reload(media: "photo")
     }
 

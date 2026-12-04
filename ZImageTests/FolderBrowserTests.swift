@@ -367,6 +367,12 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertFalse(FolderRename.catalogAllows("Photos/_Review"))
         XCTAssertTrue(FolderRename.catalogAllows("Photos/2024/_Removed"))
         XCTAssertFalse(FolderRename.catalogAllows("Photos/../Secret"))
+        XCTAssertEqual(FolderTreeMenu.openInFinder, "Open in Finder")
+        XCTAssertEqual(
+            FolderTreeMenu.titles(renameAllowed: true),
+            [LibraryItemMenu.rename, FolderTreeMenu.openInFinder]
+        )
+        XCTAssertEqual(FolderTreeMenu.titles(renameAllowed: false), [FolderTreeMenu.openInFinder])
         XCTAssertEqual(FolderRename.keptMessage(relative: "Photos"), "Photos stays at the top of the library.")
         XCTAssertEqual(FolderRename.keptMessage(relative: "Photos/_Removed"), "That folder keeps its name.")
         XCTAssertEqual(
@@ -579,6 +585,31 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertFalse(chosen.contains("Photos/Day/f2000.jpg"))
         XCTAssertFalse(FolderPageRescan.contains(folder: "Photos/Day", path: "Photos/Daylight/stay.jpg"))
         XCTAssertFalse(FolderPageRescan.contains(folder: "Photos", path: "Photos"))
+        let house = "Photos/Photos 2022/2022-12-09 Bartlett House"
+        let ghosts = [
+            "\(house)/L16_00018_1.jpg",
+            "\(house)/L16_00019.lri",
+            "\(house)/L16_00019.lris",
+            "\(house)/scan..1.jpg",
+        ]
+        XCTAssertEqual(FolderPageRescan.paths(folder: house, relPaths: ghosts), ghosts)
+        XCTAssertFalse(FolderPageRescan.contains(folder: house, path: "\(house)/../Secret.lri"))
+        if case .scan(let prefix, let paths) = FolderPageRescan.decide(
+            folder: "Photos/Day",
+            relPaths: ["photos/day/a.jpg"],
+            counting: false
+        ) {
+            XCTAssertEqual(prefix, "photos/day")
+            XCTAssertEqual(paths, ["photos/day/a.jpg"])
+        } else {
+            XCTFail("expected a page scan")
+        }
+        XCTAssertEqual(FolderPageRescan.decide(folder: "Photos", relPaths: [], counting: true), .wait)
+        XCTAssertEqual(FolderPageRescan.decide(folder: "Photos", relPaths: [], counting: false), .empty)
+        XCTAssertEqual(
+            FolderPageRescan.decide(folder: house, relPaths: ["Photos/_Removed/L16_00018.lri"], counting: false),
+            .outside
+        )
     }
 
     func testFolderHeadingEndsWithTheImageCount() {

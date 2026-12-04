@@ -14,6 +14,30 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-03 — Drop copies photos into the open Server folder
+
+- Status: done
+- Scope: Server Photos grid.
+- Notes: A Finder drop on the folder grid copies stills, camera raw files, and PDFs into the folder on screen. The file that was dropped stays in its original place. A name already in that folder gains `-2`. A video or any other file is left out. One drop copies at most 2,000 files. Those paths are listed with a page rescan, and the same file is copied to the mirror. The mirror grid does not take a drop. A drop during Move, Merge, Organize, Clean, Rescan, or Remove from Library is left where it was. Disk has no drop target. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
+## 2026-11-30 — Folder trees open the clicked folder in Finder
+
+- Status: done
+- Scope: Disk folder tree and Server folder tree.
+- Notes: Right-click on a folder offers Open in Finder under Rename. It opens that folder. Photos and the three shelves still cannot be renamed, and they still offer Open in Finder. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
+## 2026-11-30 — Folder Rescan checks the page that is on screen
+
+- Status: done
+- Scope: Server folder Rescan.
+- Notes: Rescan no longer says the page has no photos while that folder's list is still loading. When the photos arrive, that line is cleared. A file name that contains two dots is checked. A `..` segment is still refused. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
+## 2026-11-29 — Remove from Library names the file and the reason
+
+- Status: done
+- Scope: Server Remove from Library.
+- Notes: The line names the file and says the helper is copying the whole file into Photos/_Removed. A file that stays says why: it is still being copied, the helper could not be reached, a move of that file is already running, the catalog could not record the move, it is not in the catalog, or the helper refused it. One slow file does not stop the rest of the selection. The Mac waits up to 10 minutes for each copy. The helper is unchanged. The 1.9.2 disk image does not include this. Run the ZImager scheme from Xcode to see it.
+
 ## 2026-11-29 — ZImager 1.9.2 disk image
 
 - Status: done

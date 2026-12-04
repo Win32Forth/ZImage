@@ -1028,9 +1028,10 @@ final class HelperClient {
         try await assetPost(path: "/v1/assets/\(uid)/to-duplicates", body: nil)
     }
 
-    /// Journal-moves one file into Photos/_Removed. The bytes stay there for a later deletion.
+    /// Journal-moves one file into Photos/_Removed. The helper hashes and copies the whole file before it answers.
+    /// Ten minutes covers that copy. A 404 or 500 still returns the error token.
     func removeFromLibrary(uid: String) async throws -> AssetCall {
-        try await assetPost(path: "/v1/assets/\(uid)/to-removed", body: nil)
+        try await assetPost(path: "/v1/assets/\(uid)/to-removed", body: nil, timeout: 600, reportFailure: true)
     }
 
     func restoreAsset(uid: String) async throws -> AssetCall {
@@ -1239,12 +1240,13 @@ final class HelperClient {
         var purged: Int
     }
 
-    private func assetPost(path: String, body: Data?) async throws -> AssetCall {
+    private func assetPost(path: String, body: Data?, timeout: TimeInterval = 10, reportFailure: Bool = false) async throws -> AssetCall {
         let response = try await perform(
             path: path,
             method: "POST",
             body: body,
             authorize: true,
+            timeout: timeout,
             contentType: "application/json"
         )
         if response.status == 401 { throw HelperError.unauthorized }
@@ -1255,6 +1257,10 @@ final class HelperClient {
         if response.status == 400 || response.status == 409 {
             let error = (try? JSONDecoder().decode(ReorgErrorBody.self, from: response.body))?.error
             return AssetCall(error: error)
+        }
+        if reportFailure && (response.status == 404 || response.status == 500 || response.status == 503) {
+            let error = (try? JSONDecoder().decode(ReorgErrorBody.self, from: response.body))?.error
+            return AssetCall(error: error ?? "error")
         }
         throw HelperError.offline
     }

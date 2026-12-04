@@ -10,6 +10,10 @@ Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. 
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
 
+## Since 1.9.2
+
+Drop photos on the Server folder grid. ZImager copies stills, camera raw files, and PDFs into the folder on screen and leaves the originals where they were. A name that is already there gains `-2`. Videos are left out. The mirror does not take a drop. The copied file is listed and copied to the mirror. Right-click a folder in either tree and choose Open in Finder. Remove from Library names the file it is copying into `Photos/_Removed` and says why a file stayed. These changes are not in the 1.9.2 disk image. Run the ZImager scheme from Xcode to see them. The helper is unchanged.
+
 ## What 1.9.2 changes
 
 The app and the helper it installs are 1.9.2. Renaming a folder on the main server renames that folder on the mirror. The mirror helper updates the catalog paths and keeps each photo's id, so the edits stay with the photo. Organize puts a dated photo in the one folder under `Photos/YYYY` whose name is `YYYY-MM-DD` or that date, a space, and a description. `1999-05-23 My biker event` receives photos dated 1999-05-23. A photo already in that folder stays. No such folder still creates `Photos/YYYY/YYYY-MM-DD`. Two folders for the same day leave the photo where it is. Set date still uses the plain day path. Opening a folder shows a preview that is already stored on the share, even when the catalog has not recorded it yet. A photo without one is reduced on this Mac and shown before the helper finishes storing it. The page on screen is filled while a cache walk or library walk is still running. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-1.9.2-macOS.dmg`.

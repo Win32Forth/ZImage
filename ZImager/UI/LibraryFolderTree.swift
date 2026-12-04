@@ -108,10 +108,15 @@ struct LibraryFolderTree: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .modifier(FolderRenameMenu(allowed: FolderRename.catalogAllows(node.rel), enabled: folderRenameEnabled) {
-                renameName = node.name
-                renameRel = node.rel
-            })
+            .modifier(FolderRenameMenu(
+                allowed: FolderRename.catalogAllows(node.rel),
+                enabled: folderRenameEnabled,
+                start: {
+                    renameName = node.name
+                    renameRel = node.rel
+                },
+                openInFinder: { FolderTreeMenu.open(browser.libraryRoot.appending(path: node.rel)) }
+            ))
         }
         .font(.system(size: 13))
         .foregroundStyle(ChromePalette.ink)
@@ -122,10 +127,15 @@ struct LibraryFolderTree: View {
         .background(browser.displayFolder == node.rel ? ChromePalette.listSelected : ChromePalette.listWash)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(node.rel)
-        .modifier(FolderRenameMenu(allowed: FolderRename.catalogAllows(node.rel), enabled: folderRenameEnabled) {
-            renameName = node.name
-            renameRel = node.rel
-        })
+        .modifier(FolderRenameMenu(
+            allowed: FolderRename.catalogAllows(node.rel),
+            enabled: folderRenameEnabled,
+            start: {
+                renameName = node.name
+                renameRel = node.rel
+            },
+            openInFinder: { FolderTreeMenu.open(browser.libraryRoot.appending(path: node.rel)) }
+        ))
     }
 
     private var folderRenameEnabled: Bool {

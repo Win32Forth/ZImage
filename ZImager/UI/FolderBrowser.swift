@@ -72,27 +72,81 @@ enum FolderScanLimit {
 /// The Rescan button checks these photos and does not walk the rest of the folder.
 enum FolderPageRescan {
     static let emptyNotice = "This page has no photos to rescan."
+    static let outsideNotice = "The photos on this page are not in the selected folder."
     static let helperNotice = "This helper cannot rescan one page. The folder was not walked."
+
+    /// What Rescan does with the page on screen.
+    enum Decision: Equatable {
+        /// Ask the helper to check these catalog paths. `prefix` is that folder in the catalog's spelling.
+        case scan(prefix: String, paths: [String])
+        /// The folder list is still loading and this page has no paths yet.
+        case wait
+        /// The page has no catalog paths.
+        case empty
+        /// The page has paths, and none of them are inside the selected folder.
+        case outside
+    }
 
     /// Photos on the open page, at most 2,000. A path outside the folder is left out.
     /// Paths past the cap are not pulled in to replace one that was left out.
     static func paths(folder: String, relPaths: [String]) -> [String] {
+        guard case .scan(_, let paths) = decide(folder: folder, relPaths: relPaths, counting: false) else {
+            return []
+        }
+        return paths
+    }
+
+    /// `counting` is true while the folder list is still being read.
+    /// An empty list then waits. It does not say the page has no photos.
+    static func decide(folder: String, relPaths: [String], counting: Bool) -> Decision {
         let limit = FolderScanLimit.count(onPage: relPaths.count)
-        guard limit > 0, !folder.isEmpty else { return [] }
+        guard limit > 0, safe(folder) != nil else {
+            return counting ? .wait : .empty
+        }
         var chosen: [String] = []
-        chosen.reserveCapacity(min(limit, relPaths.count))
+        var prefix = folder
         for rel in relPaths.prefix(limit) {
-            guard contains(folder: folder, path: rel) else { continue }
+            guard let matched = matchedPrefix(folder: folder, path: rel) else { continue }
+            if chosen.isEmpty {
+                prefix = matched
+            } else if matched.caseInsensitiveCompare(prefix) != .orderedSame {
+                continue
+            }
             chosen.append(rel)
         }
-        return chosen
+        if !chosen.isEmpty {
+            return .scan(prefix: prefix, paths: chosen)
+        }
+        if relPaths.contains(where: { !$0.isEmpty }) {
+            return .outside
+        }
+        return counting ? .wait : .empty
     }
 
     static func contains(folder: String, path: String) -> Bool {
-        if folder.isEmpty || path.isEmpty { return false }
-        if folder.contains("\\") || folder.contains("..") { return false }
-        if path.contains("\\") || path.contains("..") { return false }
-        return path.hasPrefix(folder + "/")
+        matchedPrefix(folder: folder, path: path) != nil
+    }
+
+    /// The catalog spelling of `folder` when `path` is a file inside it.
+    /// A `..` segment is refused. Two dots inside a file name are kept.
+    static func matchedPrefix(folder: String, path: String) -> String? {
+        guard safe(folder) != nil, safe(path) != nil else { return nil }
+        let needle = folder + "/"
+        guard path.count >= needle.count else { return nil }
+        let head = String(path.prefix(needle.count))
+        guard head.caseInsensitiveCompare(needle) == .orderedSame else { return nil }
+        return String(path.prefix(folder.count))
+    }
+
+    /// A Photos path with no empty, `.`, or `..` segment. A name may contain `..`.
+    static func safe(_ raw: String) -> String? {
+        if raw.isEmpty || raw.contains("\\") || raw.contains("\0") { return nil }
+        let parts = raw.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return nil }
+        for part in parts where part.isEmpty || part == "." || part == ".." {
+            return nil
+        }
+        return raw
     }
 }
 

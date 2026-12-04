@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Reduced images, or the video list. The preview slider scales the helper JPEG.
 struct LibraryGrid: View {
@@ -13,6 +14,7 @@ struct LibraryGrid: View {
     @State private var confirmsRemovedDelete = false
     @State private var renameAsset: LibraryAsset?
     @State private var renameName = ""
+    @State private var fileDrop = false
 
     private func columns(for width: CGFloat) -> [GridItem] {
         let count = PreviewSize.columnCount(width: width, cell: browser.previewPoints)
@@ -140,6 +142,23 @@ struct LibraryGrid: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ChromePalette.panel)
+        .onDrop(of: [.fileURL], isTargeted: $fileDrop) { providers in
+            guard live, !browser.isMirror else { return false }
+            let incoming = providers
+            Task { @MainActor in
+                let urls = await FolderDrop.fileURLs(from: incoming)
+                browser.importDroppedFiles(urls)
+            }
+            return true
+        }
+        .overlay {
+            if fileDrop {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(ChromePalette.toolActive, lineWidth: 2)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
         .onDeleteCommand {
             guard live else { return }
             browser.deleteKey()
