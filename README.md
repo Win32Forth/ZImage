@@ -188,10 +188,10 @@ Clean folder is in the Server three-bar menu. It removes catalog records in the 
 
 ## Install ZImager
 
-The published disk image is `Releases/ZImager-1.9.3-macOS.dmg`, sha256 `e384b6779b379ac1e647fbb5fa715bf7e3e736521a1b8b7ec7e100fdf9024558`, 33184047 bytes. It contains `ZImager.app` and `README.txt`. The image stays out of git. The text in the image is `Releases/ZImager-1.9.3-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
+The published disk image is `Releases/ZImager-1.9.3-macOS.dmg`, sha256 `429b998564e9ace5df681148bdcea85c0712c5cd236ad8932b34085781044b4f`, 30876352 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The image stays out of git. The text in the image is `Releases/ZImager-1.9.3-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple.
 
 1. Open the disk image.
-2. Drag **ZImager.app** into Applications.
+2. Drag **ZImager.app** onto the Applications link.
 3. The first time you open ZImager, macOS asks you to confirm that you downloaded it from the internet. Click Open.
 
 This copy is signed with a Developer ID and notarized by Apple. A Mac set to allow apps from the App Store only will still refuse it.

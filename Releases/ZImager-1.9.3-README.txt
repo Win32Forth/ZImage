@@ -3,8 +3,9 @@ ZImager 1.9.3
 ZImager is the photo editor and the library in one app.
 Disk opens folders on this Mac. Server talks to a helper on a Synology.
 
-This disk image contains ZImager.app and this README. The helper is
-inside the app. It is not a separate file on the image.
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
 
 What 1.9.3 changes
 ------------------
@@ -121,7 +122,7 @@ Do not press Start, Pause, Continue, Find duplicates, or Delete all duplicates.
 Install
 -------
 1. Open this disk image.
-2. Drag ZImager.app into Applications.
+2. Drag ZImager.app onto the Applications link.
 3. The first time you open ZImager, macOS asks you to confirm that
    you downloaded it from the internet. Click Open.
 
