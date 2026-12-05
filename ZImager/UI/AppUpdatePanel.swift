@@ -44,6 +44,11 @@ struct AppUpdatePanel: View {
                 ProgressView()
                 Text("Checking the signature.")
             }
+        case .restarting:
+            VStack(alignment: .leading, spacing: 8) {
+                ProgressView()
+                Text("Restarting ZImager.")
+            }
         case .upToDate(let version):
             Text("ZImager \(version) is the current release.")
         case .failed(let message):
@@ -64,6 +69,8 @@ struct AppUpdatePanel: View {
             case .checking, .downloading, .verifying:
                 Spacer()
                 Button("Cancel") { updates.dismiss() }
+            case .restarting:
+                Spacer()
             case .idle, .upToDate, .failed:
                 Spacer()
                 Button("Done") { updates.dismiss() }

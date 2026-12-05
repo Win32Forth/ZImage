@@ -373,13 +373,14 @@ final class AppUpdateController {
         case available(String)
         case downloading(Double)
         case verifying
+        case restarting
         case upToDate(String)
         case failed(String)
     }
 
     var busy: Bool {
         switch phase {
-        case .checking, .downloading, .verifying:
+        case .checking, .downloading, .verifying, .restarting:
             return true
         case .idle, .available, .upToDate, .failed:
             return false
@@ -479,7 +480,13 @@ final class AppUpdateController {
             )
             guard !Task.isCancelled else { throw CancellationError() }
             try AppUpdateRelaunch.spawn(staged: staged, destination: place.destination)
-            NSApplication.shared.terminate(nil)
+            phase = .restarting
+            // The sheet refuses a normal quit while it is up. Leave on the next turn,
+            // and exit if that quit comes back, so the staged copy can replace this app.
+            DispatchQueue.main.async {
+                NSApplication.shared.terminate(nil)
+                exit(0)
+            }
         } catch {
             try? FileManager.default.removeItem(at: scratch)
             if let downloaded {

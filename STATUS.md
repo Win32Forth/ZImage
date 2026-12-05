@@ -14,6 +14,18 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-04 — ZImager 1.9.5 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-1.9.5-macOS.dmg` and GitHub release v1.9.5.
+- Notes: The disk image is `Releases/ZImager-1.9.5-macOS.dmg`, sha256 `14f6bcf14e128d557f28111f171d41565beffe49617de03afb80cbfa3904ba93`, 30880448 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image stays out of git. The text is `Releases/ZImager-1.9.5-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `87584b59-88ef-4a64-bc98-e9b2fa061120` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. Marketing version 1.9.5 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. After Install accepts the signature, ZImager says Restarting and quits, so the new copy can replace it. A copy of 1.9.4 can install this release from Check for Updates. The 1.9.4 app still leaves the update sheet up, so that copy has to be force-quit after the installer starts, or this image can be dragged onto Applications.
+
+## 2026-12-04 — Update install exits after the signature check
+
+- Status: done
+- Scope: Check for Updates.
+- Notes: Install on 1.9.3 mounted the 1.9.4 image, accepted the signature, and started the swap script. The script logged `timed out waiting` for that process. The update sheet stayed on "Checking the signature." and a normal quit did not close the app. After the staged copy is accepted, the panel says "Restarting ZImager." and the process exits. The 1.9.3 and 1.9.4 copies still have the old quit. This fix ships in the 1.9.5 disk image.
+
 ## 2026-12-04 — ZImager 1.9.4 disk image
 
 - Status: done
