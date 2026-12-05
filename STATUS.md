@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-04 — ZImager 1.9.4 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-1.9.4-macOS.dmg` and GitHub release v1.9.4.
+- Notes: The disk image is `Releases/ZImager-1.9.4-macOS.dmg`, sha256 `6134668934315372b03615e292f451cbae0d8ad923e1feb9d5c4bb0eb4e852dd`, 30875329 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image stays out of git. The text is `Releases/ZImager-1.9.4-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `f687e578-9942-458e-a85d-fa8ed23217bf` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. Marketing version 1.9.4 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. This image adds the Applications link for a first install and is the version Check for Updates in 1.9.3 can install. 1.9.3 features remain.
+
 ## 2026-12-04 — ZImager 1.9.3 disk image
 
 - Status: done
