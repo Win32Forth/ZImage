@@ -156,6 +156,8 @@ final class EditorModel {
     /// The catalog edit file was just written. The uid and Photos path belong to the main server.
     @ObservationIgnored
     var onCatalogEditsSaved: ((String, String) -> Void)?
+    /// True while the ZAI panel is open, so its prompt does not take the arrow keys.
+    var zaiPanelOpen = false
     /// Left and right arrows while Image is showing. Returns true when the key is consumed.
     @ObservationIgnored
     var imageStep: ((Int) -> Bool)?
@@ -242,6 +244,9 @@ final class EditorModel {
     }
     @ObservationIgnored
     private var flattenGeneration = 0
+    /// The TIFF Flatten Duplicate wrote for the open photo. ZAI sends it when there is no `.zflat`.
+    @ObservationIgnored
+    private var flattenDuplicateURL: URL?
     @ObservationIgnored
     private var editInGeneration = 0
     @ObservationIgnored
@@ -1723,7 +1728,9 @@ final class EditorModel {
 
     /// A server-grid open. The asset id is already known, so the flattened TIFF can be the edit base.
     func openCatalogPhoto(at url: URL, uid: String, relativePath: String) {
-        openingCatalog = CatalogEditTarget(uid: uid, relativePath: relativePath)
+        if MirrorCopy.safeUID(uid) {
+            openingCatalog = CatalogEditTarget(uid: uid, relativePath: relativePath)
+        }
         openSecurityScopedFile(at: url, switchToImageTab: false)
     }
 
@@ -1748,6 +1755,7 @@ final class EditorModel {
         }
         stopVideoPlayback()
         pendingOpenURL = url
+        openedFileName = url.lastPathComponent
         releaseFileScope()
         if url.startAccessingSecurityScopedResource() {
             fileScopeURL = url
@@ -1882,19 +1890,24 @@ final class EditorModel {
             adoptFlattenedBaseIfPresent()
             return
         }
-        let page: LibraryPage
+        // A search for the file name also matches other photographs with that name.
+        // Only the catalog row for this exact path may change what is on screen.
+        guard let relative = libraryRelativePath?(sourceFileURL),
+              LibraryFlattenAdmit.target(relativePath: relative) != nil else {
+            return
+        }
+        let asset: LibraryAsset?
         do {
-            page = try await editorHelper.assets(matching: sourceFileURL.lastPathComponent)
+            asset = try await editorHelper.asset(atRelativePath: relative)
         } catch {
             return
         }
         guard generation == catalogGeneration else { return }
-        guard let asset = SaveEdits.matchingAsset(filePath: sourceFileURL.path, rows: page.rows),
-              let rel = asset.relPath else {
+        guard let asset, asset.relPath == relative, MirrorCopy.safeUID(asset.uid) else {
             return
         }
         catalogAssetUID = asset.uid
-        catalogRelPath = rel
+        catalogRelPath = relative
         guard log.commands.isEmpty else {
             if flattenCleared.contains(sourceKey(sourceFileURL)) {
                 cancelProvisionalEdits()
@@ -1915,17 +1928,35 @@ final class EditorModel {
            document.base.kind == .catalogRef,
            document.base.assetUID == asset.uid,
            document.base.blake3 == sourceDigest,
-           sourceByteCount == nil || document.base.byteSize == sourceByteCount {
-            if let hint = document.base.relativePathHint, !hint.isEmpty {
-                catalogRelPath = hint
-            }
+           sourceByteCount == nil || document.base.byteSize == sourceByteCount,
+           catalogSidecarNamesFile(document.base, file: sourceFileURL, relativePath: relative) {
             if flattenCleared.contains(sourceKey(sourceFileURL)), !document.history.commands.isEmpty {
                 adoptFlattenedBaseIfPresent()
                 return
             }
-            applyCatalogLog(document.history, previewJPEG: document.previewJPEG)
+            if !document.history.commands.isEmpty {
+                cancelProvisionalEdits()
+                log = document.history
+                syncDraftsFromLog()
+                refreshPreview()
+            }
         }
         adoptFlattenedBaseIfPresent()
+    }
+
+    /// The sidecar belongs to the open file. A same name in another folder does not.
+    private func catalogSidecarNamesFile(_ base: ZImgBase, file: URL, relativePath: String) -> Bool {
+        guard SaveEdits.namesThisFile(
+            filePath: file.path,
+            fileName: file.lastPathComponent,
+            relativePath: relativePath
+        ) else { return false }
+        guard let hint = base.relativePathHint, !hint.isEmpty else { return true }
+        return SaveEdits.namesThisFile(
+            filePath: file.path,
+            fileName: file.lastPathComponent,
+            relativePath: hint
+        )
     }
 
     /// The `.zimg` on the library share. Used when the helper does not answer.
@@ -1944,13 +1975,19 @@ final class EditorModel {
               document.base.assetUID == uid,
               document.base.blake3 == digest,
               sourceByteCount == nil || document.base.byteSize == sourceByteCount else { return false }
-        if let hint = document.base.relativePathHint, !hint.isEmpty {
-            catalogRelPath = hint
+        if let sourceFileURL,
+           let hint = document.base.relativePathHint, !hint.isEmpty,
+           !SaveEdits.namesThisFile(filePath: sourceFileURL.path, fileName: sourceFileURL.lastPathComponent, relativePath: hint) {
+            return false
         }
         if let sourceFileURL, flattenCleared.contains(sourceKey(sourceFileURL)), !document.history.commands.isEmpty {
             return false
         }
-        applyCatalogLog(document.history, previewJPEG: document.previewJPEG)
+        guard !document.history.commands.isEmpty else { return false }
+        cancelProvisionalEdits()
+        log = document.history
+        syncDraftsFromLog()
+        refreshPreview()
         return true
     }
 
@@ -2430,10 +2467,13 @@ final class EditorModel {
 
     private func openProxy(at url: URL, generation: Int, catalog: CatalogEditTarget?) {
         let name = url.lastPathComponent
+        // The picture is shown as soon as its preview is decoded. Listing every sidecar
+        // in .zimage/edits made each arrow wait on the whole library.
+        showOpening(name)
         Task {
             let outcome: Result<(ProxyImage, FlattenedMaster.Identity?), ProxyOpenError> = await Task.detached {
                 do {
-                    let flat = FlattenedMaster.find(file: url, hint: catalog)
+                    let flat = FlattenedMaster.identity(file: url, hint: catalog)
                     if let flat, let image = FlattenedMaster.workingImage(for: flat) {
                         let proxy = ProxyImage(
                             image: image,
@@ -2483,11 +2523,11 @@ final class EditorModel {
         cancelTouchupQueue()
         touchupPictures.removeAll()
         Touchup.resetRasterCache()
-        if let catalog {
+        if let catalog, MirrorCopy.safeUID(catalog.uid) {
             catalogAssetUID = catalog.uid
             catalogRelPath = catalog.relativePath
         }
-        if let flat {
+        if let flat, MirrorCopy.safeUID(flat.uid) {
             catalogAssetUID = flat.uid
             catalogRelPath = flat.relativePath
         }
@@ -2519,8 +2559,11 @@ final class EditorModel {
             self.cropSelection = nil
             self.syncDraftsFromLog()
         }
+        clearOpeningProgress()
         if let url {
-            self.rememberSource(url)
+            self.rememberSource(url, generation: openGeneration)
+        } else {
+            self.beginCatalogAttach()
         }
         savedCanvas = nil
         if let pending = pendingLoadedLog {
@@ -2565,6 +2608,32 @@ final class EditorModel {
             presentOpenedRepairs(quickLook: preview)
         }
         self.fitIfPossible()
+    }
+
+    /// The title and the bar change before the preview is decoded, so an arrow is visible at once.
+    private func showOpening(_ name: String) {
+        openedFileName = name
+        canvasMessage = "Opening \(name)."
+        previewBanner = nil
+        preview = nil
+        clearToneHistograms()
+        touchupMeter = TouchupMeter(title: "Opening this photograph", done: 0, total: 0, fraction: nil)
+    }
+
+    private func clearOpeningProgress() {
+        if touchupMeter?.title == "Opening this photograph" {
+            touchupMeter = nil
+        }
+        if let banner = previewBanner, banner.hasPrefix("Opening "), banner != "Opening the Sigma photograph…" {
+            previewBanner = nil
+        }
+        if let message = canvasMessage, message.hasPrefix("Opening ") {
+            canvasMessage = nil
+        }
+    }
+
+    /// Reads the original after the preview is on screen, then loads saved edits.
+    private func beginCatalogAttach() {
         let openGen = openGeneration
         guard EditorHelper.client() != nil else {
             catalogAttachOpenGeneration = nil
@@ -2594,6 +2663,7 @@ final class EditorModel {
         decodeSupport = .unsupported
         editBase = nil
         securityScopedBookmark = nil
+        clearOpeningProgress()
         canvasMessage = message
         horizonClicks.removeAll()
         invalidateTile()
@@ -2614,13 +2684,13 @@ final class EditorModel {
         sourceUTI = nil
         catalogAssetUID = nil
         catalogRelPath = nil
+        flattenDuplicateURL = nil
     }
 
-    private func rememberSource(_ url: URL) {
+    private func rememberSource(_ url: URL, generation: Int) {
         sourceFileURL = url
-        let bytes = try? Data(contentsOf: url)
-        sourceDigest = bytes.map { Blake3.hex($0) }
-        sourceByteCount = bytes?.count
+        sourceDigest = nil
+        sourceByteCount = nil
         let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
         sourceUTI = type?.identifier ?? UTType(filenameExtension: url.pathExtension)?.identifier ?? "public.data"
         securityScopedBookmark = try? url.bookmarkData(
@@ -2628,6 +2698,27 @@ final class EditorModel {
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         )
+        let path = url
+        Task {
+            let read: (digest: String, count: Int)? = await Task.detached {
+                guard let bytes = try? Data(contentsOf: path) else { return nil }
+                return (Blake3.hex(bytes), bytes.count)
+            }.value
+            guard self.openGeneration == generation else { return }
+            if let read {
+                self.sourceDigest = read.digest
+                self.sourceByteCount = read.count
+            }
+            if self.log.commands.isEmpty, let current = self.sourceFileURL, self.restoreEdits(for: current),
+               !self.log.commands.isEmpty {
+                if let savedCanvas = self.savedCanvas {
+                    self.preview = savedCanvas
+                    self.savedCanvas = nil
+                }
+                self.presentOpenedRepairs(quickLook: self.preview)
+            }
+            self.beginCatalogAttach()
+        }
     }
 
     private func openZimg(at url: URL, generation: Int) {
@@ -3415,7 +3506,12 @@ final class EditorModel {
             }
             if forwarding { return event }
             let shift = event.modifierFlags.contains(.shift)
-            if let responder = NSApp.keyWindow?.firstResponder {
+            var zaiOpen = false
+            MainActor.assumeIsolated {
+                zaiOpen = self?.zaiPanelOpen ?? false
+            }
+            // The ZAI prompt stays on screen across photos. Left and right still change the photograph.
+            if !zaiOpen, let responder = NSApp.keyWindow?.firstResponder {
                 if responder is NSSlider || responder is NSTextView {
                     if shift { return event }
                     if let slider = responder as? NSSlider {
@@ -3452,15 +3548,23 @@ final class EditorModel {
     }
 
     func fitToWindow() {
-        guard let proxy else { return }
-        let viewLong = Double(max(canvasSize.width, canvasSize.height))
-        guard viewLong > 1 else {
+        guard let imageSize = fittedImageSize() else { return }
+        guard canvasSize.width > 1, canvasSize.height > 1 else {
             pendingFit = true
             return
         }
-        zoom.fit(imageLongEdge: Double(proxy.longEdge), viewLongEdge: viewLong)
+        zoom.fit(imageSize: imageSize, viewSize: canvasSize)
         pendingFit = false
         scheduleTileAfterZoom()
+    }
+
+    /// The picture on screen. The proxy is used until that picture exists.
+    private func fittedImageSize() -> CGSize? {
+        if let preview, preview.width > 0, preview.height > 0 {
+            return CGSize(width: preview.width, height: preview.height)
+        }
+        guard let proxy, proxy.width > 0, proxy.height > 0 else { return nil }
+        return CGSize(width: proxy.width, height: proxy.height)
     }
 
     func actualSize() {
@@ -3593,8 +3697,12 @@ final class EditorModel {
     /// A photograph that already has a TIFF warns, then Continue replaces that TIFF.
     func confirmFlatten() {
         guard canFlattenPhoto else { return }
+        // A missing catalog id used to search every sidecar on the main thread before any bar could draw.
+        let uidReady = catalogAssetUID.map { MirrorCopy.safeUID($0) } ?? false
+        if !uidReady, admitLibraryFlattenIfNeeded() { return }
         let prepared = prepareLibraryFlatten()
         if !prepared.ready {
+            if admitLibraryFlattenIfNeeded() { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "This photograph has no library record yet."
@@ -3671,6 +3779,60 @@ final class EditorModel {
         sourceDigest = target.blake3
         sourceByteCount = target.byteSize
         return (true, target.replacesExistingTIFF)
+    }
+
+    /// A library photograph with no catalog row is added, then flattened. No dialog is shown.
+    /// A file outside Photos still asks before Duplicate.
+    private func admitLibraryFlattenIfNeeded() -> Bool {
+        guard let source = sourceFileURL,
+              let target = LibraryFlattenAdmit.target(relativePath: libraryRelativePath?(source)),
+              let client = editorHelper ?? EditorHelper.client() else { return false }
+        editorHelper = client
+        let file = source
+        let knownDigest = sourceDigest
+        let knownCount = sourceByteCount
+        flattenGeneration += 1
+        let generation = flattenGeneration
+        let openGen = openGeneration
+        flattenBusy = true
+        touchupMeter = TouchupMeter(title: "Adding this photograph to the library", done: 0, total: 0, fraction: nil)
+        Task {
+            // Let the bar draw before the sidecar search and the helper call.
+            await Task.yield()
+            let admitted = await Task.detached {
+                await LibraryFlattenAdmit.record(
+                    client: client,
+                    file: file,
+                    target: target,
+                    digest: knownDigest,
+                    byteSize: knownCount
+                )
+            }.value
+            let samePhoto = self.openGeneration == openGen
+                && self.sourceFileURL.map { FolderEntry.cacheKey(for: $0) } == FolderEntry.cacheKey(for: file)
+            guard self.flattenGeneration == generation, samePhoto else {
+                if self.flattenGeneration == generation {
+                    self.flattenBusy = false
+                    self.touchupMeter = nil
+                }
+                return
+            }
+            self.flattenBusy = false
+            if let admitted {
+                self.catalogAssetUID = admitted.uid
+                self.catalogRelPath = admitted.relativePath
+                self.sourceDigest = admitted.digest
+                self.sourceByteCount = admitted.byteSize
+                self.startFlatten()
+                return
+            }
+            if self.prepareLibraryFlatten().ready {
+                self.startFlatten()
+                return
+            }
+            self.presentAlert("This photograph could not be added to the library.")
+        }
+        return true
     }
 
     /// Warns, then removes the flattened TIFF and every edit.
@@ -3817,10 +3979,11 @@ final class EditorModel {
         guard canFlattenPhoto, let source = sourceFileURL else { return }
         let prepared = prepareLibraryFlatten()
         guard prepared.ready,
-              let uid = catalogAssetUID, !uid.isEmpty,
+              let uid = catalogAssetUID, MirrorCopy.safeUID(uid),
               let folder = makeLibraryEditsFolder(),
               let digest = sourceDigest,
               let count = sourceByteCount else {
+            touchupMeter = nil
             presentAlert("This photograph has no library record yet. Choose Duplicate to write the TIFF next to the photograph.")
             return
         }
@@ -3887,6 +4050,7 @@ final class EditorModel {
             case .failure(let error):
                 self.presentAlert(error.localizedDescription)
             case .success(let product):
+                self.flattenDuplicateURL = nil
                 self.finishFlatten(
                     product,
                     catalog: catalog,
@@ -3928,32 +4092,52 @@ final class EditorModel {
         Task {
             let outcome: Result<(name: String, previewJPEG: Data), Error> = await Task.detached {
                 do {
-                    guard let name = FlattenDuplicate.fileName(sourceName: source.lastPathComponent, taken: { candidate in
-                        FileManager.default.fileExists(atPath: directory.appendingPathComponent(candidate).path)
-                    }) else {
-                        throw FlattenError.cannotWrite(source.lastPathComponent)
-                    }
-                    let destination = directory.appendingPathComponent(name)
-                    let product = try FlattenWriter.produce(
-                        pixels: pixels,
-                        depthFrom: source,
-                        state: state,
-                        tiff: destination,
-                        heading: heading
-                    ) { title, done, total, fraction in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                guard self.flattenGeneration == generation, self.flattenBusy else { return }
-                                self.touchupMeter = TouchupMeter(
-                                    title: title,
-                                    done: done,
-                                    total: total,
-                                    fraction: fraction
-                                )
+                    var skipped = Set<String>()
+                    var lastError: Error = FlattenError.cannotWrite(source.lastPathComponent)
+                    for _ in 0..<30 {
+                        guard let name = FlattenDuplicate.fileName(sourceName: source.lastPathComponent, taken: { candidate in
+                            skipped.contains(candidate) || FileManager.default.fileExists(
+                                atPath: directory.appendingPathComponent(candidate).path
+                            )
+                        }) else {
+                            throw FlattenError.cannotWrite(source.lastPathComponent)
+                        }
+                        let destination = directory.appendingPathComponent(name)
+                        do {
+                            let product = try FlattenWriter.produce(
+                                pixels: pixels,
+                                depthFrom: source,
+                                state: state,
+                                tiff: destination,
+                                heading: heading,
+                                replacing: false
+                            ) { title, done, total, fraction in
+                                DispatchQueue.main.async {
+                                    MainActor.assumeIsolated {
+                                        guard self.flattenGeneration == generation, self.flattenBusy else { return }
+                                        self.touchupMeter = TouchupMeter(
+                                            title: title,
+                                            done: done,
+                                            total: total,
+                                            fraction: fraction
+                                        )
+                                    }
+                                }
                             }
+                            return .success((name, product.previewJPEG))
+                        } catch {
+                            lastError = error
+                            let exists = FileManager.default.fileExists(atPath: destination.path)
+                            let cocoa = error as NSError
+                            let collision = exists || (cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSFileWriteFileExistsError)
+                            if collision {
+                                skipped.insert(name)
+                                continue
+                            }
+                            throw error
                         }
                     }
-                    return .success((name, product.previewJPEG))
+                    throw lastError
                 } catch {
                     return .failure(error)
                 }
@@ -3967,6 +4151,7 @@ final class EditorModel {
             case .success(let made):
                 if self.openGeneration == openGen {
                     self.previewBanner = "Duplicated as \(made.name)."
+                    self.flattenDuplicateURL = directory.appendingPathComponent(made.name)
                 }
                 self.onFlattenedDuplicate?(parent, made.name, made.previewJPEG)
             }
@@ -4082,8 +4267,19 @@ final class EditorModel {
     }
 
     /// When a flatten file exists, later edits start from its working JPEG.
+    /// Another photograph's TIFF, or a TIFF whose hash is not this file, stays unused.
     private func adoptFlattenedBaseIfPresent() {
-        guard let uid = catalogAssetUID, let folder = libraryEditsFolder() else { return }
+        guard let uid = catalogAssetUID, let rel = catalogRelPath, let source = sourceFileURL,
+              let folder = libraryEditsFolder() else { return }
+        let sidecar = ZImgRaw.peekCatalogBase(at: folder.appendingPathComponent(uid + ".zimg"))
+        guard FlattenAdopt.allows(
+            filePath: source.path,
+            fileName: source.lastPathComponent,
+            uid: uid,
+            relativePath: rel,
+            fileDigest: sourceDigest,
+            sidecar: sidecar
+        ) else { return }
         let zflat = folder.appendingPathComponent(uid + ".zflat")
         let zjpg = folder.appendingPathComponent(uid + ".zjpg")
         guard FileManager.default.isReadableFile(atPath: zflat.path),
@@ -4112,8 +4308,45 @@ final class EditorModel {
 
     /// Full-size flattened TIFF for the open photo. Opening the photo still uses the working JPEG.
     private func readableFlattenedTIFF() -> URL? {
-        guard let uid = catalogAssetUID, !uid.isEmpty, let folder = libraryEditsFolder() else { return nil }
-        return FlattenedMaster.tiffURL(uid: uid, editsFolder: folder)
+        guard let source = sourceFileURL else { return nil }
+        return ZAISource.flattenedTIFF(selected: source, uid: catalogAssetUID, relativePath: catalogRelPath)
+    }
+
+    /// ZAI sends the flattened TIFF when this photo has one. Otherwise it sends the selected file.
+    func zaiApplyContext() -> ZAIApplyContext? {
+        guard canFlattenPhoto, let selected = sourceFileURL else { return nil }
+        let send = ZAISource.file(
+            selected: selected,
+            flattened: readableFlattenedTIFF(),
+            duplicate: flattenDuplicateURL
+        )
+        let selectedPath = selected.standardizedFileURL.resolvingSymlinksInPath().path
+        let sendPath = send.standardizedFileURL.resolvingSymlinksInPath().path
+        return ZAIApplyContext(
+            selected: selected,
+            send: send,
+            catalogFolder: zaiCatalogFolder(),
+            flattened: sendPath != selectedPath
+        )
+    }
+
+    /// Lists the new photo beside the original, then opens it. The original file stays.
+    func receiveZAIPhoto(at url: URL, previewJPEG: Data, catalogFolder: String?) {
+        if let folder = catalogFolder, !folder.isEmpty {
+            onFlattenedDuplicate?(folder, url.lastPathComponent, previewJPEG)
+        } else {
+            FolderPreviewCache.forgetJPEG(for: url)
+            previewJPEGByPath.removeValue(forKey: FolderEntry.cacheKey(for: url))
+            reloadFolderListing()
+        }
+        openSecurityScopedFile(at: url, switchToImageTab: false)
+    }
+
+    private func zaiCatalogFolder() -> String? {
+        guard let relative = catalogRelPath, !relative.isEmpty else { return nil }
+        let parent = (relative as NSString).deletingLastPathComponent
+        if parent.isEmpty || parent == "." { return nil }
+        return parent
     }
 
     /// Opens this photograph when it is not already on screen, then writes that picture to a TIFF.
@@ -6205,6 +6438,8 @@ struct Chrome: View {
     @State private var servers: [HelperServerRecord] = []
     @State private var activeServerID: String?
     @State private var helperUpdateAvailable = false
+    @State private var zai = ZAISession()
+    @State private var zaiOpen = false
 
     private var diskMode: Bool { sourceMode != "server" }
     private var showsImage: Bool { diskMode ? !model.showsFolderGrid : !serverShowsFolder }
@@ -6508,6 +6743,9 @@ struct Chrome: View {
         }
         .onChange(of: model.openedFileURL) { _, _ in
             mirrorEditNote = ""
+        }
+        .onChange(of: zaiOpen) { _, open in
+            model.zaiPanelOpen = open
         }
         .onChange(of: browser.displayFolder) { _, folder in
             model.cancelMergePreviewIfServerFolderChanged(folder)
@@ -7214,7 +7452,7 @@ struct Chrome: View {
                 } flip: { horizontal in
                     flipServerSelection(horizontal: horizontal)
                 }
-                if serverShowsFolder, let note = browser.notice, !note.isEmpty {
+                if serverShowsFolder, (librarySection ?? "Photos") != "Photos", let note = browser.notice, !note.isEmpty {
                     Text(note)
                         .font(.system(size: 13))
                         .foregroundStyle(ChromePalette.ink)
@@ -7255,6 +7493,7 @@ struct Chrome: View {
                             editorBar
                         }
                         canvas
+                        zaiBar
                     }
                 }
             }
@@ -7303,6 +7542,27 @@ struct Chrome: View {
                 .disabled(model.proxy == nil || model.showsPDFPicker || model.folderRotateBusy)
                 .accessibilityIdentifier("Image print")
                 .help("Prints this photo.")
+            Button("ZAI") { zaiOpen.toggle() }
+                .buttonStyle(LibraryPushButtonStyle())
+                .toolToggleBorder(active: zaiOpen)
+                .disabled(model.proxy == nil || model.showsPDFPicker || model.showsVideo || (!diskMode && browser.isMirror))
+                .accessibilityIdentifier("ZAI")
+                .help("Edits this photo with Grok and saves a new file beside it. A flattened TIFF is sent when this photo has one.")
+        }
+    }
+
+    @ViewBuilder
+    private var zaiBar: some View {
+        if zaiOpen, !model.showsVideo, !model.showsPDFPicker, diskMode || !browser.isMirror {
+            ZAIPanel(
+                session: zai,
+                canSend: model.canFlattenPhoto,
+                context: { model.zaiApplyContext() },
+                receive: { url, preview, folder in
+                    model.receiveZAIPhoto(at: url, previewJPEG: preview, catalogFolder: folder)
+                },
+                close: { zaiOpen = false }
+            )
         }
     }
 
@@ -7377,6 +7637,7 @@ struct Chrome: View {
                             editorBar
                         }
                         canvas
+                        zaiBar
                     }
                 }
             }

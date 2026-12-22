@@ -14,10 +14,16 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-22 — ZImager 2.1.0 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.1.0-macOS.dmg` and GitHub release v2.1.0.
+- Notes: The disk image is `Releases/ZImager-2.1.0-macOS.dmg`, sha256 `94b279cc9f49775992cb50feab458e1bc8ed53362935e9284d480701f01e8c4f`, 30973120 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.1.0-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `d4e8aece-f7ae-4866-ade8-794a5fd202f8` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `2bf55dd9-3b47-423a-a05a-16c9c515d685` Accepted. Marketing version 2.1.0 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. The About box says December 22, 2026. Edit Copy In writes `{stem} edited.tiff` beside the original. Opening a folder lists only that folder. ZAI saves a new picture beside the photo. Flatten of a Photos file that is not in the catalog yet adds it and shows progress. Opening a photo uses that file's catalog path. The first view fits in the window. The 2.0.0 and 1.9.6 images stay in the repository.
+
 ## 2026-12-22 — Edit Copy In and one-folder listings
 
 - Status: done
-- Scope: not a release. Marketing version stays 2.0.0. The helper stays 1.9.2.
+- Scope: ships in ZImager 2.1.0. The helper stays 1.9.2.
 - Notes: Edit Copy In replaces Edit In in the menus. Every editor, including ZChat, receives `{stem} edited.tiff` beside the original. A library photograph is no longer written onto the flattened master. The original stays, so the two can be stepped between after the copy is imported. The picture is still about 2K on the long side. Setup Edit Copy In is the setup item. The stored list key stays `ZImager.editInApps`. Server Photos at startup still shows the catalog's first 200 photos and keeps counting. Opening any folder inside Photos lists only the files in that folder on this Mac. It does not list the folders under it, and it does not ask the helper to search the catalog. Videos in that folder are labeled Video and are not given preview frames. A name filter matches the file name in that listing. The progress line stays "Reading this folder." and then "Reading previews. N of M." The 2.0.0 disk image does not include this. Do not copy a helper onto the NAS.
 
 ## 2026-12-21 — ZImager 2.0.0 disk image

@@ -101,11 +101,16 @@ nonisolated struct ZoomController: Equatable {
         clampToRange()
     }
 
-    /// Fit-to-window. When the raw factor is below 0.1, the slider minimum drops
-    /// to that factor and stops at 0.05.
-    mutating func fit(imageLongEdge: Double, viewLongEdge: Double) {
-        guard imageLongEdge > 0, viewLongEdge > 0 else { return }
-        let raw = viewLongEdge / imageLongEdge
+    /// Fit-to-window. The whole picture stays inside the view.
+    /// A portrait is limited by the view height. A landscape is limited by the view width.
+    /// When the other edge is tighter, that edge wins, so nothing is cut off.
+    /// When the raw factor is below 0.1, the slider minimum drops to that factor and stops at 0.05.
+    mutating func fit(imageSize: CGSize, viewSize: CGSize) {
+        guard imageSize.width > 0, imageSize.height > 0, viewSize.width > 0, viewSize.height > 0 else { return }
+        let raw = min(
+            Double(viewSize.width) / Double(imageSize.width),
+            Double(viewSize.height) / Double(imageSize.height)
+        )
         if raw < Self.standardMinimum {
             sliderMinimum = max(raw, Self.absoluteFloor)
             magnification = sliderMinimum

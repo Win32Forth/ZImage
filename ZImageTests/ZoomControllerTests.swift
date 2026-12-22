@@ -75,7 +75,7 @@ final class ZoomControllerTests: XCTestCase {
 
     func testFitOfATwentyThousandPixelImageDropsToTheFloor() {
         var zoom = ZoomController()
-        zoom.fit(imageLongEdge: 20_000, viewLongEdge: 500)
+        zoom.fit(imageSize: CGSize(width: 20_000, height: 20_000), viewSize: CGSize(width: 500, height: 500))
         XCTAssertEqual(zoom.sliderMinimum, 0.05, accuracy: 1e-12)
         XCTAssertEqual(zoom.magnification, 0.05, accuracy: 1e-12)
         XCTAssertEqual(zoom.offset, .zero)
@@ -83,10 +83,24 @@ final class ZoomControllerTests: XCTestCase {
 
     func testFitInsideTheRangeRestoresTheStandardMinimum() {
         var zoom = ZoomController()
-        zoom.fit(imageLongEdge: 20_000, viewLongEdge: 500)
-        zoom.fit(imageLongEdge: 1000, viewLongEdge: 500)
+        zoom.fit(imageSize: CGSize(width: 20_000, height: 20_000), viewSize: CGSize(width: 500, height: 500))
+        zoom.fit(imageSize: CGSize(width: 1000, height: 1000), viewSize: CGSize(width: 500, height: 500))
         XCTAssertEqual(zoom.sliderMinimum, 0.1, accuracy: 1e-12)
         XCTAssertEqual(zoom.magnification, 0.5, accuracy: 1e-12)
+    }
+
+    func testPortraitFitsTheViewHeightAndLandscapeFitsTheViewWidth() {
+        var portrait = ZoomController()
+        portrait.fit(imageSize: CGSize(width: 1000, height: 2000), viewSize: CGSize(width: 800, height: 600))
+        XCTAssertEqual(portrait.magnification, 0.3, accuracy: 1e-12)
+        XCTAssertLessThanOrEqual(1000 * portrait.magnification, 800)
+        XCTAssertLessThanOrEqual(2000 * portrait.magnification, 600)
+
+        var landscape = ZoomController()
+        landscape.fit(imageSize: CGSize(width: 2000, height: 1000), viewSize: CGSize(width: 800, height: 600))
+        XCTAssertEqual(landscape.magnification, 0.4, accuracy: 1e-12)
+        XCTAssertLessThanOrEqual(2000 * landscape.magnification, 800)
+        XCTAssertLessThanOrEqual(1000 * landscape.magnification, 600)
     }
 
     @MainActor

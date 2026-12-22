@@ -410,6 +410,101 @@ final class ExportRoundTripTests: XCTestCase {
         ))
     }
 
+    func testADifferentFileNameDoesNotReuseTheFlattenedTIFF() throws {
+        let root = try makeTempFolder("zflat-other-name")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = root.appendingPathComponent(".zimage/edits", isDirectory: true)
+        let day = root.appendingPathComponent("Photos/day", isDirectory: true)
+        try FileManager.default.createDirectory(at: edits, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let photo = day.appendingPathComponent("scan.jpg")
+        let copy = day.appendingPathComponent("scan.png")
+        try Data([0xFF, 0xD8]).write(to: photo)
+        try Data([0x89]).write(to: copy)
+        try writeCatalog(uid: "flatuid", relative: "Photos/day/scan.jpg", edits: edits)
+        try Data([0x49, 0x49]).write(to: edits.appendingPathComponent("flatuid.zflat"))
+        XCTAssertNil(FlattenedMaster.libraryWrite(
+            file: copy,
+            uid: nil,
+            relativePath: nil,
+            blake3: nil,
+            byteSize: nil
+        ))
+        XCTAssertNil(FlattenedMaster.libraryWrite(
+            file: copy,
+            uid: "flatuid",
+            relativePath: "Photos/day/scan.jpg",
+            blake3: "abc",
+            byteSize: 4
+        ))
+    }
+
+    /// A folder grid id is `folder-still:` plus the path. Continue must not use it as a sidecar name.
+    func testAFolderCellIdIsNotALibraryFlattenTarget() throws {
+        let root = try makeTempFolder("zflat-folder-id")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = root.appendingPathComponent(".zimage/edits", isDirectory: true)
+        let day = root.appendingPathComponent("Photos/day", isDirectory: true)
+        try FileManager.default.createDirectory(at: edits, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let photo = day.appendingPathComponent("Day-2.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: photo)
+        let folderID = "folder-still:Photos/day/Day-2.png"
+        let hint = CatalogEditTarget(uid: folderID, relativePath: "Photos/day/Day-2.png")
+        XCTAssertNil(FlattenedMaster.libraryWrite(
+            file: photo,
+            uid: folderID,
+            relativePath: "Photos/day/Day-2.png",
+            blake3: "abc",
+            byteSize: 4
+        ))
+        XCTAssertNil(FlattenedMaster.find(file: photo, hint: hint))
+
+        try writeCatalog(uid: "realuid", relative: "Photos/day/Day-2.png", edits: edits)
+        let found = try XCTUnwrap(FlattenedMaster.find(file: photo, hint: hint))
+        XCTAssertEqual(found.uid, "realuid")
+        let write = try XCTUnwrap(FlattenedMaster.libraryWrite(
+            file: photo,
+            uid: folderID,
+            relativePath: "Photos/day/Day-2.png",
+            blake3: "abc",
+            byteSize: 4
+        ))
+        XCTAssertEqual(write.uid, "realuid")
+        XCTAssertFalse(write.uid.contains("/"))
+        XCTAssertNil(FlattenedMaster.identity(file: photo, hint: hint))
+        let direct = try XCTUnwrap(FlattenedMaster.identity(
+            file: photo,
+            hint: CatalogEditTarget(uid: "realuid", relativePath: "Photos/day/Day-2.png")
+        ))
+        XCTAssertEqual(direct.uid, "realuid")
+    }
+
+    func testFlattenWritesATiffFromAnRGBAPng() throws {
+        let root = try makeTempFolder("zflat-png")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let png = root.appendingPathComponent("Day-2.png")
+        let image = try solidCGImage(width: 24, height: 16)
+        guard let dest = CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            XCTFail("Could not start a PNG")
+            return
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let tiff = root.appendingPathComponent("Day-2-2.tiff")
+        let product = try FlattenWriter.produce(
+            pixels: png,
+            depthFrom: png,
+            state: .identity,
+            tiff: tiff,
+            replacing: false
+        ) { _, _, _, _ in }
+        XCTAssertEqual(product.pixelWidth, 24)
+        XCTAssertEqual(product.pixelHeight, 16)
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: tiff.path))
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: png.path))
+    }
+
     private func writeCatalog(
         uid: String,
         relative: String,

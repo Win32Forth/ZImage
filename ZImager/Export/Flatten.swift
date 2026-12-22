@@ -28,12 +28,17 @@ nonisolated enum FlattenedMaster {
         var editsFolder: URL
     }
 
+    /// The hint's own sidecar, when the id can be a file name. This does not list the other sidecars.
+    static func identity(file: URL, hint: CatalogEditTarget?) -> Identity? {
+        let file = file.standardizedFileURL.resolvingSymlinksInPath()
+        guard let hint, MirrorCopy.safeUID(hint.uid),
+              let folder = editsFolder(file: file, relativePath: hint.relativePath) else { return nil }
+        return Identity(uid: hint.uid, relativePath: hint.relativePath, editsFolder: folder)
+    }
+
     /// The grid passes `hint` when it already knows the catalog row. Otherwise the edits folder is searched.
     static func find(file: URL, hint: CatalogEditTarget?) -> Identity? {
-        let file = file.standardizedFileURL.resolvingSymlinksInPath()
-        if let hint, let folder = editsFolder(file: file, relativePath: hint.relativePath) {
-            return Identity(uid: hint.uid, relativePath: hint.relativePath, editsFolder: folder)
-        }
+        if let known = identity(file: file, hint: hint) { return known }
         return findByScanningEdits(of: file)
     }
 
@@ -57,7 +62,7 @@ nonisolated enum FlattenedMaster {
         byteSize: Int?
     ) -> LibraryWrite? {
         let file = file.standardizedFileURL.resolvingSymlinksInPath()
-        let givenUID = uid.flatMap { $0.isEmpty ? nil : $0 }
+        let givenUID = uid.flatMap { MirrorCopy.safeUID($0) ? $0 : nil }
         let givenRel = relativePath.flatMap { $0.isEmpty ? nil : $0 }
         let located: (uid: String, relativePath: String, editsFolder: URL)?
         if let givenUID, let givenRel, let folder = editsDirectory(file: file, relativePath: givenRel) {
@@ -217,6 +222,8 @@ nonisolated enum FlattenedMaster {
             guard let base = ZImgRaw.peekCatalogBase(at: url),
                   let uid = base.assetUID, !uid.isEmpty,
                   let relative = base.relativePathHint, !relative.isEmpty else { continue }
+            let hintName = (relative as NSString).lastPathComponent
+            guard hintName == file.lastPathComponent else { continue }
             let suffix = relative.hasPrefix("/") ? relative : "/" + relative
             guard filePath.hasSuffix(suffix), relative.count > (best?.1 ?? -1) else { continue }
             best = (Identity(uid: uid, relativePath: relative, editsFolder: folder), relative.count)
@@ -252,6 +259,8 @@ nonisolated final class FlattenSidecarIndex: @unchecked Sendable {
         let path = file.path
         var best: (count: Int, url: URL)?
         for match in cachedMatches(folder: folder, key: key) {
+            let hintName = (match.relative as NSString).lastPathComponent
+            guard hintName == file.lastPathComponent else { continue }
             let suffix = match.relative.hasPrefix("/") ? match.relative : "/" + match.relative
             guard path.hasSuffix(suffix), match.relative.count > (best?.count ?? -1) else { continue }
             best = (match.relative.count, match.tiff)
@@ -310,6 +319,7 @@ nonisolated enum FlattenWriter {
     /// `bitDepth` forces 8 (sRGB) or 16 (Display P3) when Edit Copy In already chose one. Nil keeps `depthFrom`.
     /// `heading` is the progress title. Flatten and Duplicate each pass their own.
     /// `writing` is the title while the TIFF itself is encoded.
+    /// `replacing` is false for a beside-file TIFF, so an existing name is left alone.
     static func produce(
         pixels: URL,
         depthFrom: URL,
@@ -318,6 +328,7 @@ nonisolated enum FlattenWriter {
         heading: String = "Flattening the photograph",
         bitDepth forcedDepth: Int? = nil,
         writing: String = "Writing the flattened TIFF",
+        replacing: Bool = true,
         progress: @escaping @Sendable (String, Int, Int, Double?) -> Void
     ) throws -> Product {
         try InpaintPipeline.validateForExport(state)
@@ -356,7 +367,13 @@ nonisolated enum FlattenWriter {
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             try StillExporter.write(rendered, request: request, to: temp)
-            try replace(temp, with: tiff)
+            if replacing {
+                try replace(temp, with: tiff)
+            } else if FileManager.default.fileExists(atPath: tiff.path) {
+                throw FlattenError.cannotWrite(tiff.lastPathComponent)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: tiff)
+            }
         } catch {
             try? FileManager.default.removeItem(at: tiff.appendingPathExtension("partial"))
             throw error

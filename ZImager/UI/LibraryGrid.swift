@@ -266,6 +266,7 @@ struct LibraryGrid: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: text.isEmpty ? 0 : nil)
             .clipped()
+            .accessibilityIdentifier("Library notice")
             .accessibilityHidden(text.isEmpty)
     }
 

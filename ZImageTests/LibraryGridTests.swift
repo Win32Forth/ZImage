@@ -105,6 +105,30 @@ final class LibraryGridTests: XCTestCase {
         browser.openInEditor(pdf)
         XCTAssertEqual(opened, [pdfURL])
 
+        let day = root.appendingPathComponent("Photos/day", isDirectory: true)
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let zai = day.appendingPathComponent("Day-2.png")
+        try Data([0x89]).write(to: zai)
+        var catalogOpens: [String] = []
+        var fileOpens: [URL] = []
+        browser.openFile = { url, _ in fileOpens.append(url) }
+        browser.openCatalogFile = { _, uid, _ in catalogOpens.append(uid) }
+        browser.openInEditor(LibraryAsset(
+            uid: "folder-still:Photos/day/Day-2.png",
+            relPath: "Photos/day/Day-2.png",
+            ext: "png",
+            mediaClass: "image"
+        ))
+        XCTAssertTrue(catalogOpens.isEmpty)
+        XCTAssertEqual(fileOpens, [zai])
+        browser.openInEditor(LibraryAsset(
+            uid: "realuid",
+            relPath: "Photos/day/Day-2.png",
+            ext: "png",
+            mediaClass: "image"
+        ))
+        XCTAssertEqual(catalogOpens, ["realuid"])
+
         let editor = EditorModel()
         editor.openSecurityScopedFile(at: pdfURL)
         XCTAssertTrue(editor.showsPDFPicker)
@@ -1147,6 +1171,38 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(fake.callCount, 0)
         XCTAssertFalse(browser.rescanBusy)
         XCTAssertEqual(browser.notice, FolderPageRescan.emptyNotice)
+    }
+
+    func testANewBesideFileIsCataloguedWithoutWalkingTheFolder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-added-file-\(UUID().uuidString)", isDirectory: true)
+        let day = root.appendingPathComponent("Photos/1964-11-24", isDirectory: true)
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0x89]).write(to: day.appendingPathComponent("Day-2.png"))
+        let fake = GridFakeListener()
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/1964-11-24"
+        let scan = Data(#"{"prefix":"Photos/1964-11-24","runState":"completed","done":1,"total":1,"added":1,"removed":0,"applied":true}"#.utf8)
+        fake.enqueue(.success(HelperResponse(status: 200, body: scan)))
+        browser.catalogAddedFile("Day-2.png", in: "Photos/1964-11-24")
+        for _ in 0..<40 where browser.notice != "Duplicated as Day-2.png." {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(browser.notice, "Duplicated as Day-2.png.")
+        XCTAssertEqual(fake.paths.filter { $0.contains("rescan") }, ["/v1/folders/rescan-page"])
+        struct Posted: Decodable {
+            var prefix: String
+            var paths: [String]
+        }
+        let posted = try JSONDecoder().decode(Posted.self, from: fake.bodies.first ?? Data())
+        XCTAssertEqual(posted.prefix, "Photos/1964-11-24")
+        XCTAssertEqual(posted.paths, ["Photos/1964-11-24/Day-2.png"])
     }
 
     func testEmptyFolderRefreshClearsTheGrid() async throws {

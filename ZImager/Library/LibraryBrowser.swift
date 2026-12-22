@@ -3839,8 +3839,8 @@ final class LibraryBrowser {
         return true
     }
 
-    /// A flattened TIFF is already beside its photograph. The catalog walk adds that file.
-    /// `previewJPEG` is the folder picture for that TIFF, on this server and on the mirror.
+    /// A new file is already beside its photograph. The catalog records that one file.
+    /// `previewJPEG` is the folder picture for that file, on this server and on the mirror.
     func catalogAddedFile(_ name: String, in folder: String, previewJPEG: Data = Data()) {
         let line = "Duplicated as \(name)."
         guard !folder.isEmpty else {
@@ -3852,7 +3852,27 @@ final class LibraryBrowser {
             plantedPreview[relative] = previewJPEG
         }
         mirrorCopiedPhoto(relative: relative, previewJPEG: previewJPEG.isEmpty ? nil : previewJPEG)
-        Task { await rescanMovedFolders([folder], notice: line) }
+        Task { await indexAddedFile(relative, notice: line) }
+    }
+
+    /// Asks the helper to catalog this one path. It does not walk the folder.
+    private func indexAddedFile(_ relative: String, notice done: String) async {
+        guard let target = LibraryFlattenAdmit.target(relativePath: relative) else {
+            notice = done
+            return
+        }
+        let call = await client.startFolderPageRescan(prefix: target.folder, paths: [target.relativePath])
+        let indexed: Bool
+        if case .status(let status) = call {
+            indexed = status.applied && status.runState == "completed"
+        } else {
+            indexed = false
+        }
+        let line = indexed ? done : done + " The folder was not rescanned."
+        notice = line
+        resetFolderPages()
+        await reload(media: "photo")
+        notice = line
     }
 
     /// Clears the write and rescans the folder that received the TIFF.
@@ -3996,7 +4016,7 @@ final class LibraryBrowser {
 
     func openInEditor(_ asset: LibraryAsset) {
         guard canOpenInEditor(asset), let url = fileURL(for: asset) else { return }
-        if let relative = asset.relPath, let openCatalogFile {
+        if let relative = asset.relPath, let openCatalogFile, MirrorCopy.safeUID(asset.uid) {
             openCatalogFile(url, asset.uid, relative)
             return
         }

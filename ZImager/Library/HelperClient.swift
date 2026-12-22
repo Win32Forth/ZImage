@@ -842,6 +842,29 @@ final class HelperClient {
         return try await page(path: "/v1/assets?\(query)")
     }
 
+    /// The catalog row whose path is exactly `relative`. Older matches on earlier pages are skipped.
+    func asset(atRelativePath relative: String) async throws -> LibraryAsset? {
+        guard let target = LibraryFlattenAdmit.target(relativePath: relative) else { return nil }
+        var cursor: String?
+        for _ in 0..<25 {
+            let listed = try await assets(
+                media: "photo",
+                under: target.folder,
+                name: target.fileName,
+                cursor: cursor,
+                timeout: 60
+            )
+            if let hit = LibraryFlattenAdmit.asset(relativePath: relative, rows: listed.rows) {
+                return hit
+            }
+            if listed.rows.count < 200 || listed.nextCursor.isEmpty || listed.nextCursor == cursor {
+                return nil
+            }
+            cursor = listed.nextCursor
+        }
+        return nil
+    }
+
     func events() async throws -> [LibraryEvent] {
         let response = try await perform(path: "/v1/events", method: "GET", body: nil, authorize: true)
         guard response.status == 200 else {
