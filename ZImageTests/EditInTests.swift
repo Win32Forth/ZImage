@@ -68,6 +68,59 @@ final class EditInTests: XCTestCase {
         XCTAssertEqual(EditInApp.depth(for: "org.gimp.gimp-2.10"), 8)
         XCTAssertEqual(EditInApp.depth(for: "com.canva.affinity"), 16)
         XCTAssertEqual(EditInApp.depth(for: "com.example.Other", custom: 8), 8)
+        XCTAssertEqual(EditInApp.depth(for: EditInReturn.zchatBundleID), 16)
+        XCTAssertTrue(EditInApp.known.contains { $0.bundleID == EditInReturn.zchatBundleID })
+    }
+
+    func testZChatReturnMatchesOnlyTheHandedOffPhotograph() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-zchat-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let handoff = folder.appendingPathComponent("Day edited.tiff")
+        let saved = folder.appendingPathComponent("Day-2.jpg")
+        let other = folder.appendingPathComponent("Other.jpg")
+        try Data("tiff".utf8).write(to: handoff)
+        try Data("jpeg".utf8).write(to: saved)
+        try Data("other".utf8).write(to: other)
+
+        XCTAssertEqual(
+            EditInReturn.savedFile(
+                userInfo: ["source": handoff.path, "saved": saved.path],
+                handoff: handoff
+            ),
+            saved
+        )
+        XCTAssertNil(EditInReturn.savedFile(
+            userInfo: ["source": other.path, "saved": saved.path],
+            handoff: handoff
+        ))
+        XCTAssertNil(EditInReturn.savedFile(
+            userInfo: ["source": handoff.path, "saved": handoff.path],
+            handoff: handoff
+        ))
+        XCTAssertNil(EditInReturn.savedFile(userInfo: ["saved": saved.path], handoff: handoff))
+    }
+
+    func testZChatIsOfferedOnceAndARemovalStaysRemoved() {
+        let suite = "com.Win32Forth.ZImage.zchatOffer.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            XCTFail("Could not open \(suite)")
+            return
+        }
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installed: Set<String> = ["com.canva.affinity", EditInReturn.zchatBundleID]
+        let first = EditInRoster.load(defaults: defaults, isInstalled: { installed.contains($0) })
+        XCTAssertEqual(first.map(\.bundleID), ["com.canva.affinity", EditInReturn.zchatBundleID])
+        XCTAssertTrue(first.last?.enabled == true)
+
+        let again = EditInRoster.load(defaults: defaults, isInstalled: { installed.contains($0) })
+        XCTAssertEqual(again.map(\.bundleID), first.map(\.bundleID))
+
+        EditInRoster.store(EditInRoster.removing(EditInReturn.zchatBundleID, from: again), defaults: defaults)
+        let removed = EditInRoster.load(defaults: defaults, isInstalled: { _ in true })
+        XCTAssertFalse(removed.contains { $0.bundleID == EditInReturn.zchatBundleID })
     }
 
     func testSetupKeepsARemovedApplicationRemoved() {
@@ -149,7 +202,8 @@ final class EditInTests: XCTestCase {
         XCTAssertTrue(defaults.string(forKey: EditInRoster.defaultsKey)?.hasPrefix("#1") == true)
         EditInRoster.store(EditInRoster.removing("com.canva.affinity", from: first), defaults: defaults)
         let second = EditInRoster.load(defaults: defaults, isInstalled: { _ in true })
-        XCTAssertTrue(second.isEmpty)
+        XCTAssertFalse(second.contains { $0.bundleID == "com.canva.affinity" })
+        XCTAssertEqual(second.map(\.bundleID), [EditInReturn.zchatBundleID])
     }
 
     func testATIFFIsCopiedAndAJPEGIsStoredAsTIFF() throws {

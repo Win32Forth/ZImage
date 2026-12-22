@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-21 — ZImager 2.0.0 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.0.0-macOS.dmg` and GitHub release v2.0.0.
+- Notes: The disk image is `Releases/ZImager-2.0.0-macOS.dmg`, sha256 `d438120ff8ca7abfa68a70c21c124e3a480a9832889d2e8c162afc75fba2e993`, 30879937 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.0.0-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `2c485db1-c245-40db-9b69-487be4349733` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. Marketing version 2.0.0 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. A folder lists stills by extension and shows preview progress. Edit In offers ZChat. The photo on screen is attached there, and the picture ZChat saves from that photo is imported beside the original. The 1.9.6 image stays in the repository.
+
 ## 2026-12-04 — ZImager 1.9.6 disk image
 
 - Status: done

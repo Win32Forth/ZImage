@@ -188,6 +188,46 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertFalse(targets.contains { $0.isZImage })
     }
 
+    func testFolderListUsesTheExtensionAndDoesNotOpenTheFile() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-ext-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = [
+            "photo.jpg", "photo.nef", "photo.x3f", "photo.gif", "clip.mp4",
+            "notes.txt", "page.pdf", "edit.zimg", "side.xmp",
+        ]
+        for name in names {
+            try Data().write(to: root.appendingPathComponent(name))
+        }
+        let child = root.appendingPathComponent("child", isDirectory: true)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+
+        let entries = try FolderListing.list(folder: root)
+        XCTAssertEqual(
+            entries.map(\.name),
+            ["child", "clip.mp4", "photo.gif", "photo.jpg", "photo.nef", "photo.x3f"]
+        )
+        XCTAssertTrue(try XCTUnwrap(entries.first { $0.name == "clip.mp4" }).isVideo)
+        XCTAssertFalse(try XCTUnwrap(entries.first { $0.name == "photo.nef" }).isVideo)
+        XCTAssertFalse(FolderListing.isStill(root.appendingPathComponent("notes.txt")))
+        XCTAssertFalse(FolderListing.isStill(root.appendingPathComponent("page.pdf")))
+        XCTAssertFalse(FolderListing.isStill(root.appendingPathComponent("edit.zimg")))
+        XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.jpg")))
+
+        let files = entries.filter { !$0.isDirectory }
+        XCTAssertEqual(
+            FolderPreviewPrepare.targets(onPage: entries).map(\.lastPathComponent),
+            files.map(\.name)
+        )
+        XCTAssertEqual(
+            FolderPreviewPrepare.progress(done: 4, total: 120),
+            "Reading previews. \(4.formatted()) of \(120.formatted())."
+        )
+        let folder = FolderEntry(url: child, name: "child", isDirectory: true)
+        XCTAssertTrue(FolderPreviewPrepare.targets(onPage: [folder]).isEmpty)
+    }
+
     func testSubScanListsImagesAndVideosInsideSubfolders() throws {
         let root = try makeFixture()
         defer { try? FileManager.default.removeItem(at: root) }

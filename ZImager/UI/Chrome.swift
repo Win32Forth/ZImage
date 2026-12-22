@@ -76,6 +76,8 @@ final class EditorModel {
     private var mergePreviewRenderToken = 0
     private var mergePreviewRendering = false
     var folderListingReady = false
+    /// Done and total while this page's previews are being read. Nil when that page is ready.
+    var folderPreviewProgress: String?
     var folderMessage: String?
     var showsFolderGrid = false {
         didSet {
@@ -242,6 +244,12 @@ final class EditorModel {
     private var editInGeneration = 0
     @ObservationIgnored
     private var editInWatch: Task<Void, Never>?
+    /// ZChat posts this when an edit of the handed-off photograph has been saved.
+    @ObservationIgnored
+    private var editInReturnObserver: NSObjectProtocol?
+    /// Saves from ZChat run one after another.
+    @ObservationIgnored
+    private var editInReturnChain: Task<Void, Never>?
     /// The progress bar belongs to Edit In. Opening another photograph clears that bar only.
     @ObservationIgnored
     private var editInMeter = false
@@ -357,6 +365,7 @@ final class EditorModel {
         showsFolderGrid = true
         folderEntries = []
         folderListingReady = false
+        folderPreviewProgress = nil
         folderMessage = nil
         previewJPEGByPath = [:]
         reloadFolderListing()
@@ -371,6 +380,7 @@ final class EditorModel {
         showsFolderGrid = true
         folderEntries = []
         folderListingReady = false
+        folderPreviewProgress = nil
         folderMessage = nil
         previewJPEGByPath = [:]
         reloadFolderListing()
@@ -396,6 +406,7 @@ final class EditorModel {
         showsFolderGrid = !fileOpenStarted && !ExternalFileOpen.hasPending
         folderEntries = []
         folderListingReady = false
+        folderPreviewProgress = nil
         folderMessage = nil
         previewJPEGByPath = [:]
         reloadFolderListing()
@@ -3077,6 +3088,7 @@ final class EditorModel {
         guard let folderURL else { return }
         folderPage = 0
         folderListingReady = false
+        folderPreviewProgress = nil
         folderGeneration += 1
         let generation = folderGeneration
         let url = folderURL
@@ -3093,6 +3105,7 @@ final class EditorModel {
                 self.folderSelectionOrder = []
                 self.folderSelectionAnchor = nil
                 self.folderListingReady = true
+                self.folderPreviewProgress = nil
                 self.folderMessage = "Could not read this folder."
                 return
             }
@@ -3194,25 +3207,41 @@ final class EditorModel {
 
     /// Builds a few previews at a time, off the main thread, and shows each as soon as it is ready.
     /// Only the page on screen is scanned, and never more than 2,000 photos. Another page starts when it is shown.
+    /// The grid shows how many of that page are done.
     private func preparePreviews(for entries: [FolderEntry], generation: Int) {
-        guard !entries.isEmpty else { return }
+        guard !entries.isEmpty else {
+            folderPreviewProgress = nil
+            return
+        }
         Task {
             var done = Set<String>()
             while generation == self.folderGeneration {
-                let visible = self.pagedFolderEntries.map(\.url)
+                let visible = FolderPreviewPrepare.targets(onPage: self.pagedFolderEntries)
+                let total = visible.count
+                let finished = visible.reduce(into: 0) { count, url in
+                    if done.contains(FolderEntry.cacheKey(for: url)) { count += 1 }
+                }
+                if total == 0 || finished >= total {
+                    if generation != self.folderGeneration { return }
+                    self.folderPreviewProgress = nil
+                    let page = self.folderPage
+                    let filter = self.folderNameFilter
+                    while generation == self.folderGeneration
+                        && self.folderPage == page
+                        && self.folderNameFilter == filter {
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                    continue
+                }
+                if generation != self.folderGeneration { return }
+                self.folderPreviewProgress = FolderPreviewPrepare.progress(done: finished, total: total)
                 var batch: [URL] = []
                 while batch.count < 4 {
                     guard let imageURL = FolderPreviewQueue.nextURL(visible: visible, done: done) else { break }
                     done.insert(FolderEntry.cacheKey(for: imageURL))
                     batch.append(imageURL)
                 }
-                if batch.isEmpty {
-                    let page = self.folderPage
-                    while generation == self.folderGeneration && self.folderPage == page {
-                        try? await Task.sleep(for: .milliseconds(200))
-                    }
-                    continue
-                }
+                if batch.isEmpty { continue }
                 let loaded: [(String, URL?, Data?)] = await withTaskGroup(of: (String, URL?, Data?).self) { group in
                     for imageURL in batch {
                         let key = FolderEntry.cacheKey(for: imageURL)
@@ -3239,6 +3268,15 @@ final class EditorModel {
                     if let edited = item.2 {
                         self.editedPreviewData[item.0] = edited
                     }
+                }
+                let nowVisible = FolderPreviewPrepare.targets(onPage: self.pagedFolderEntries)
+                let nowDone = nowVisible.reduce(into: 0) { count, url in
+                    if done.contains(FolderEntry.cacheKey(for: url)) { count += 1 }
+                }
+                if nowVisible.isEmpty || nowDone >= nowVisible.count {
+                    self.folderPreviewProgress = nil
+                } else {
+                    self.folderPreviewProgress = FolderPreviewPrepare.progress(done: nowDone, total: nowVisible.count)
                 }
                 await Task.yield()
             }
@@ -4153,12 +4191,20 @@ final class EditorModel {
             case .failure(let error):
                 self.presentAlert(error.localizedDescription)
             case .success(let stamp):
-                self.previewBanner = "Opened in \(appName)."
+                if bundleID == EditInReturn.zchatBundleID {
+                    self.previewBanner = "Opened in ZChat. The saved picture will be placed beside this photo."
+                } else {
+                    self.previewBanner = "Opened in \(appName)."
+                }
                 if !libraryPlace {
                     self.reloadFolderListing()
                 }
                 self.openEditInFile(watched, bundleID: bundleID, name: appName)
-                self.watchEditIn(session, baseline: stamp, generation: generation, openGeneration: openGen)
+                if bundleID == EditInReturn.zchatBundleID {
+                    self.watchZChatReturn(session, generation: generation, openGeneration: openGen)
+                } else {
+                    self.watchEditIn(session, baseline: stamp, generation: generation, openGeneration: openGen)
+                }
             }
         }
     }
@@ -4262,6 +4308,12 @@ final class EditorModel {
         editInGeneration += 1
         editInWatch?.cancel()
         editInWatch = nil
+        editInReturnChain?.cancel()
+        editInReturnChain = nil
+        if let editInReturnObserver {
+            DistributedNotificationCenter.default().removeObserver(editInReturnObserver)
+            self.editInReturnObserver = nil
+        }
         editInBusy = false
         if editInMeter {
             editInMeter = false
@@ -4338,14 +4390,98 @@ final class EditorModel {
         return source
     }
 
+    /// A running copy wins, so an Xcode build of ZChat receives the picture while Applications still has the older app.
     private func openEditInFile(_ url: URL, bundleID: String, name: String) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+        configuration.createsNewApplicationInstance = false
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        let preferred = apps.first(where: \.isActive) ?? apps.first
+        let running = preferred?.bundleURL.map { [$0] } ?? []
+        let registered = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        guard let application = EditorHandoff.applicationURL(running: running, registered: registered) else {
             presentAlert("\(name) is not installed.")
             return
         }
+        preferred?.activate(options: [.activateAllWindows])
         NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
+    }
+
+    /// Copies each picture ZChat saves from the handed-off file. The original photograph stays.
+    private func watchZChatReturn(_ session: EditInSession, generation: Int, openGeneration openGen: Int) {
+        if let editInReturnObserver {
+            DistributedNotificationCenter.default().removeObserver(editInReturnObserver)
+        }
+        editInReturnObserver = DistributedNotificationCenter.default().addObserver(
+            forName: EditInReturn.notification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let info = note.userInfo
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.receiveZChatReturn(info, session: session, generation: generation, openGeneration: openGen)
+                }
+            }
+        }
+    }
+
+    private func receiveZChatReturn(
+        _ userInfo: [AnyHashable: Any]?,
+        session: EditInSession,
+        generation: Int,
+        openGeneration openGen: Int
+    ) {
+        guard generation == editInGeneration, openGen == openGeneration else { return }
+        guard let saved = EditInReturn.savedFile(userInfo: userInfo, handoff: session.place.watched) else { return }
+        let previous = editInReturnChain
+        editInReturnChain = Task { @MainActor in
+            await previous?.value
+            guard !Task.isCancelled, generation == self.editInGeneration, openGen == self.openGeneration else { return }
+            _ = await self.adoptReturnedFile(session, file: saved, generation: generation, openGeneration: openGen)
+        }
+    }
+
+    /// A library save replaces the flattened master. A disk save replaces the sibling TIFF.
+    private func adoptReturnedFile(
+        _ session: EditInSession,
+        file: URL,
+        generation: Int,
+        openGeneration openGen: Int
+    ) async -> Bool {
+        if session.place.isLibrary {
+            return await adoptLibraryEdit(
+                session,
+                file: file,
+                generation: generation,
+                openGeneration: openGen,
+                banner: "Saved in \(session.appName)."
+            )
+        }
+        let sibling = session.place.watched
+        let name = sibling.lastPathComponent
+        editInBusy = true
+        let outcome: Result<Void, Error> = await Task.detached {
+            do {
+                try EditInFile.storeDisk(imported: file, sibling: sibling)
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        guard self.editInGeneration == generation, self.openGeneration == openGen else { return false }
+        self.editInBusy = false
+        switch outcome {
+        case .failure(let error):
+            self.previewBanner = error.localizedDescription
+            return false
+        case .success:
+            FolderPreviewCache.forgetJPEG(for: sibling)
+            self.previewJPEGByPath.removeValue(forKey: FolderEntry.cacheKey(for: sibling))
+            self.previewBanner = "Saved \(name)."
+            self.reloadFolderListing()
+            return true
+        }
     }
 
     private func watchEditIn(_ session: EditInSession, baseline: EditInStamp, generation: Int, openGeneration openGen: Int) {

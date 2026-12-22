@@ -21,6 +21,7 @@ nonisolated struct EditInApp: Identifiable, Equatable, Hashable, Sendable {
         EditInApp(bundleID: "org.photoscape.PhotoScapeX", name: "PhotoScape X", bitDepth: 16),
         EditInApp(bundleID: "co.polarr.ppeosx.lite", name: "Polarr Pro", bitDepth: 16),
         EditInApp(bundleID: "com.gentlemencoders.RAWPower", name: "RAW Power", bitDepth: 16),
+        EditInApp(bundleID: EditInReturn.zchatBundleID, name: "ZChat", bitDepth: 16),
     ]
 
     /// A known application keeps its depth. Anything else is 16-bit unless `custom` is 8.
@@ -98,6 +99,32 @@ nonisolated struct EditInStamp: Equatable, Sendable {
     }
 }
 
+/// ZChat saves a new picture in its photos folder. This matches that notice to the file Edit In opened.
+/// The name is the same string ZChat posts.
+nonisolated enum EditInReturn {
+    static let zchatBundleID = "com.Win32Forth.ZChat"
+    static let notification = Notification.Name("com.Win32Forth.ZChat.editedPicture")
+
+    /// The saved file when `source` is the handed-off photograph. A different picture is ignored.
+    static func savedFile(userInfo: [AnyHashable: Any]?, handoff: URL) -> URL? {
+        guard let source = userInfo?["source"] as? String,
+              let saved = userInfo?["saved"] as? String,
+              sameFile(source, handoff.path) else { return nil }
+        let url = URL(fileURLWithPath: saved)
+        let handoffPath = handoff.standardizedFileURL.resolvingSymlinksInPath().path
+        let savedPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard savedPath != handoffPath else { return nil }
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        return url
+    }
+
+    static func sameFile(_ left: String, _ right: String) -> Bool {
+        let a = URL(fileURLWithPath: left).standardizedFileURL.resolvingSymlinksInPath().path
+        let b = URL(fileURLWithPath: right).standardizedFileURL.resolvingSymlinksInPath().path
+        return a == b
+    }
+}
+
 /// The watch waits, then accepts a change only when a second read matches the first.
 nonisolated enum EditInWatch {
     static let pollNanoseconds: UInt64 = 1_000_000_000
@@ -112,7 +139,7 @@ nonisolated enum EditInWatch {
 /// The saved Edit In list. A check controls the menu. The trash can removes an application.
 nonisolated enum EditInRoster {
     static let defaultsKey = "ZImager.editInApps"
-    /// First line of a complete roster. An empty list is this line alone, so the five editors are not put back.
+    /// First line of a complete roster. An empty list is this line alone, so the seeded editors are not put back.
     static let formatMark = "#1"
 
     static func isBundleID(_ id: String) -> Bool {
@@ -143,13 +170,38 @@ nonisolated enum EditInRoster {
     }
 
     /// Reads the saved roster. The first read of a missing or older list saves the seeded roster. Later reads do not.
+    /// ZChat is added once when it is installed and the list does not already contain it.
     static func load(defaults: UserDefaults = .standard, isInstalled: (String) -> Bool) -> [EditInApp] {
-        let outcome = resolved(stored: defaults.string(forKey: defaultsKey), isInstalled: isInstalled)
+        var outcome = resolved(stored: defaults.string(forKey: defaultsKey), isInstalled: isInstalled)
+        if offerZChat(into: &outcome.roster, defaults: defaults, isInstalled: isInstalled) {
+            outcome.save = true
+        }
         if outcome.save {
             store(outcome.roster, defaults: defaults)
         }
         return outcome.roster
     }
+
+    /// Appends ZChat when this Mac has it and the list has never been offered it.
+    /// A later removal stays removed. An absent ZChat waits until the app is installed.
+    static func offerZChat(
+        into roster: inout [EditInApp],
+        defaults: UserDefaults,
+        isInstalled: (String) -> Bool
+    ) -> Bool {
+        let id = EditInReturn.zchatBundleID
+        if roster.contains(where: { $0.bundleID == id }) {
+            defaults.set(true, forKey: zchatOfferKey)
+            return false
+        }
+        if defaults.bool(forKey: zchatOfferKey) { return false }
+        guard isInstalled(id) else { return false }
+        roster.append(EditInApp(bundleID: id, name: "ZChat", bitDepth: 16, enabled: true))
+        defaults.set(true, forKey: zchatOfferKey)
+        return true
+    }
+
+    private static let zchatOfferKey = "ZImager.editInOffered.com.Win32Forth.ZChat"
 
     /// Checked applications that are installed, in the saved order.
     static func menu(roster: [EditInApp], isInstalled: (String) -> Bool) -> [EditInApp] {

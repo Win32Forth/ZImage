@@ -168,6 +168,21 @@ enum FolderPanelStore {
     static let build = "ZImage.folderBuildPreviewsCollapsed"
 }
 
+/// The line above the folder grid while the page on screen is getting its previews.
+enum FolderPreviewPrepare {
+    static func progress(done: Int, total: Int) -> String {
+        "Reading previews. \(done.formatted()) of \(total.formatted())."
+    }
+
+    /// Stills and videos on this page, in grid order. Folders are left out.
+    /// At most 2,000. The rest of a larger page waits.
+    static func targets(onPage entries: [FolderEntry]) -> [URL] {
+        let files = entries.filter { !$0.isDirectory }
+        let count = FolderScanLimit.count(onPage: files.count)
+        return files.prefix(count).map(\.url)
+    }
+}
+
 /// Words under Build previews. A photo that already has a preview is left as it is.
 enum FolderPreviewBuild {
     static let intro = "Builds a preview for each photo in this folder that does not have one."
@@ -368,9 +383,15 @@ enum EditorFolderBookmark {
 }
 
 /// Immediate child folders, stills the editor can open, and video files.
-/// PDF stays off this grid. X3F is listed. Its cell uses the embedded preview.
+/// A still or a video is recognized by its extension. The file is not opened.
+/// PDF and sidecars stay off this grid. X3F is listed. Its cell uses the embedded preview.
 /// With `includeSubfolders`, stills and videos in nested folders are included.
 nonisolated enum FolderListing {
+    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, and X3F. Camera raw extensions are on `ProxyRenderer`.
+    static let stillExtensions: Set<String> = [
+        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "x3f",
+    ]
+
     static func list(folder: URL, includeSubfolders: Bool = false) throws -> [FolderEntry] {
         if includeSubfolders {
             var entries: [FolderEntry] = []
@@ -443,7 +464,7 @@ nonisolated enum FolderListing {
         if isVideo(url) {
             return FolderEntry(url: url, name: name, isDirectory: false, isVideo: true)
         }
-        guard isImageIOStill(url) else { return nil }
+        guard isStill(url) else { return nil }
         return FolderEntry(url: url, name: name, isDirectory: false)
     }
 
@@ -452,28 +473,12 @@ nonisolated enum FolderListing {
         LibraryItemMenu.videoExtensions.contains(url.pathExtension.lowercased())
     }
 
-    /// ImageIO stills the current editor can open. One directory level only.
-    static func isImageIOStill(_ url: URL) -> Bool {
+    /// A still the folder grid shows. The file is not opened.
+    static func isStill(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        if ext == "pdf" {
-            return false
-        }
-        if ext == "x3f" {
-            return true
-        }
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-              let uti = CGImageSourceGetType(source) as String?,
-              let type = UTType(uti) else {
-            return false
-        }
-        if type.conforms(to: .pdf) || type.conforms(to: .movie) {
-            return false
-        }
-        if let raw = UTType("public.camera-raw-image"), type.conforms(to: raw) {
-            return true
-        }
-        return type.conforms(to: .image)
+        if ext.isEmpty || ext == "pdf" { return false }
+        if stillExtensions.contains(ext) { return true }
+        return ProxyRenderer.rawExtensions.contains(ext)
     }
 }
 
@@ -607,6 +612,14 @@ nonisolated enum FolderPreviewCache {
 
     static func stamps() -> [FolderPreviewStamp] {
         gate.sync { stampsLocked() }
+    }
+
+    /// Drops the stored JPEG for one source so the next pass reads the file again.
+    static func forgetJPEG(for source: URL) {
+        let destination = directory.appendingPathComponent(fileName(for: source), isDirectory: false)
+        gate.sync {
+            try? FileManager.default.removeItem(at: destination)
+        }
     }
 
     /// True when this source already has a folder JPEG. The file is not rewritten.
@@ -1015,6 +1028,17 @@ struct FolderBrowser: View {
             .padding(.vertical, 8)
             .background(ChromePalette.panel)
 
+            if let progress = model.folderPreviewProgress {
+                Text(progress)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("Folder preview progress")
+            }
+
             if let folderMessage = model.folderMessage {
                 Text(folderMessage)
                     .font(.body)
@@ -1027,6 +1051,13 @@ struct FolderBrowser: View {
                     .foregroundStyle(ChromePalette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
+            } else if !model.folderListingReady {
+                Text(FolderPreviewBuild.reading)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
+                    .accessibilityIdentifier("Folder listing status")
             } else if model.folderListingReady && images.isEmpty {
                 Text(model.folderNameFilter.isEmpty
                     ? "No still images or videos in this folder."
