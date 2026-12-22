@@ -485,7 +485,7 @@ final class MirrorLinkTests: XCTestCase {
             opening: true
         )
         XCTAssertEqual(harness.browser.displayFolder, "Photos/1964")
-        XCTAssertEqual(harness.browser.selectedUID, "mirror-b")
+        XCTAssertEqual(harness.browser.selectedUID, "folder-still:Photos/1964/b.jpg")
         XCTAssertFalse(harness.browser.selectedUIDs.contains("main-b"))
         XCTAssertEqual(harness.opened.map(\.lastPathComponent), ["b.jpg"])
         XCTAssertNil(harness.browser.notice)
@@ -504,7 +504,7 @@ final class MirrorLinkTests: XCTestCase {
             opening: false
         )
         XCTAssertEqual(harness.browser.displayFolder, "Photos/1964")
-        XCTAssertEqual(harness.browser.selectedUID, "mirror-b")
+        XCTAssertEqual(harness.browser.selectedUID, "folder-still:Photos/1964/b.jpg")
         XCTAssertTrue(harness.opened.isEmpty)
         XCTAssertNil(harness.browser.notice)
         XCTAssertFalse(harness.browser.switchNeedsFolderView)
@@ -514,24 +514,18 @@ final class MirrorLinkTests: XCTestCase {
         let harness = try SwitchHarness()
         defer { harness.remove() }
         try harness.write("Photos/1964/b.jpg")
-        let first = (0..<200).map { ("p\($0)", "Photos/1964/p\($0).jpg") }
-        var second = (200..<399).map { ("p\($0)", "Photos/1964/p\($0).jpg") }
-        second.append(("mirror-b", "Photos/1964/b.jpg"))
-        let third = [("tail", "Photos/1964/tail.jpg")]
-        harness.browser.connect(harness.client(pages: [
-            "": SwitchHarness.page(rows: first, cursor: "c1"),
-            "c1": SwitchHarness.page(rows: second, cursor: "c2"),
-            "c2": SwitchHarness.page(rows: third, cursor: ""),
-        ]))
+        for index in 0..<200 {
+            try harness.write(String(format: "Photos/1964/a%03d.jpg", index))
+        }
         await harness.browser.keepLibraryPlace(
             folder: "Photos/1964",
             paths: ["Photos/1964/b.jpg"],
             primary: "Photos/1964/b.jpg",
             opening: false
         )
-        XCTAssertEqual(harness.browser.selectedUID, "mirror-b")
+        XCTAssertEqual(harness.browser.selectedUID, "folder-still:Photos/1964/b.jpg")
         XCTAssertEqual(harness.browser.folderPage, 1)
-        XCTAssertTrue(harness.browser.selectedUIDs.contains("mirror-b"))
+        XCTAssertTrue(harness.browser.selectedUIDs.contains("folder-still:Photos/1964/b.jpg"))
         XCTAssertTrue(harness.opened.isEmpty)
         XCTAssertNil(harness.browser.notice)
         var spins = 0
@@ -540,11 +534,11 @@ final class MirrorLinkTests: XCTestCase {
             spins += 1
         }
         XCTAssertFalse(harness.browser.folderPageCounting)
-        XCTAssertEqual(harness.browser.folderPhotoTotal, 401)
-        XCTAssertEqual(harness.browser.selectedUID, "mirror-b")
+        XCTAssertEqual(harness.browser.folderPhotoTotal, 201)
+        XCTAssertEqual(harness.browser.selectedUID, "folder-still:Photos/1964/b.jpg")
         XCTAssertEqual(harness.browser.folderPage, 1)
         await harness.browser.reload(media: "photo")
-        XCTAssertEqual(harness.browser.selectedUID, "mirror-b")
+        XCTAssertEqual(harness.browser.selectedUID, "folder-still:Photos/1964/b.jpg")
         XCTAssertEqual(harness.browser.folderPage, 1)
     }
 

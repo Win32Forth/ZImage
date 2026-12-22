@@ -463,6 +463,11 @@ func rescanFinishedNotice(added: Int, removed: Int) -> String {
 }
 
 /// The folder shown on the Photos tab. The share root is refused.
+/// The Photos root is the catalog's first pages. A folder inside it is read from the share.
+enum FolderCatalogWait {
+    static let seconds: TimeInterval = 180
+}
+
 enum DisplayFolder {
     static let root = "Photos"
     static let outsidePhotos = "The display folder must be Photos or a folder inside it."
@@ -1135,7 +1140,8 @@ final class LibraryBrowser {
             pageCursors = []
             folderVideos = []
             folderPhotoTotal = nil
-            folderPageCounting = false
+            folderPageCounting = true
+            previewTried = []
             rows = []
         }
         if name != nil {
@@ -1167,7 +1173,61 @@ final class LibraryBrowser {
         await loadThumbnails()
     }
 
-    /// One pass through the catalog pages of a folder.
+    /// A failed listing keeps the page. An empty directory drops the cached list.
+    private enum FolderPageRefresh {
+        case kept
+        case replaced
+        case dropped
+    }
+
+    /// The Photos root comes from the catalog, in id order. A clicked folder is the share listing.
+    private func usesShareListing(_ folder: String?) -> Bool {
+        guard let folder else { return false }
+        return folder != DisplayFolder.root
+    }
+
+    /// Reads the open folder. A newer folder load owns `folderListKey`. This read stops without writing over it.
+    private func walkFolderPhotos(under folder: String?, name: String?, key: String) async {
+        let token = folderListToken
+        stillPages = []
+        pageCursors = []
+        folderVideos = []
+        folderPhotoTotal = nil
+        folderPageCounting = true
+        if usesShareListing(folder) {
+            _ = await publishLocalFolder(under: folder, name: name, key: key, token: token, keepPage: false)
+            return
+        }
+        var count = FolderCount()
+        let outcome = await readPhotoPages(
+            into: &count,
+            folder: folder,
+            name: name,
+            key: key,
+            token: token,
+            stopWhenTargetFound: switchRecall != nil
+        )
+        switch outcome {
+        case .abandoned:
+            return
+        case .handoff:
+            let snapshot = count
+            Task { @MainActor in
+                await self.finishFolderCount(snapshot, folder: folder, name: name, key: key, token: token)
+            }
+        case .done:
+            await completeFolderList(count, folder: folder, name: name, key: key, token: token)
+        }
+    }
+
+    private func refreshVisibleFolderPage(under folder: String?, name: String?, key: String) async -> FolderPageRefresh {
+        guard name == nil else { return .kept }
+        if usesShareListing(folder) {
+            return await publishLocalFolder(under: folder, name: name, key: key, token: folderListToken, keepPage: true)
+        }
+        return await refreshCatalogPage(under: folder, key: key)
+    }
+
     private struct FolderCount {
         var cursor: String?
         var seenCursors: Set<String> = []
@@ -1184,40 +1244,24 @@ final class LibraryBrowser {
         case abandoned
     }
 
-    /// Reads every photo page. The first 200 are shown as soon as they arrive.
-    /// A switch selects the page that holds the photo, then counts the remaining pages on a later task.
-    /// A newer folder load owns `folderListKey`. This walk stops without writing over it.
-    private func walkFolderPhotos(under folder: String?, name: String?, key: String) async {
-        let token = folderListToken
-        stillPages = []
-        pageCursors = []
-        folderPhotoTotal = nil
-        folderPageCounting = true
-        var count = FolderCount()
-        let outcome = await readPhotoPages(into: &count, folder: folder, name: name, key: key, token: token, stopWhenTargetFound: switchRecall != nil)
-        switch outcome {
-        case .abandoned:
-            return
-        case .handoff:
-            let snapshot = count
-            Task { @MainActor in
-                await self.finishFolderCount(snapshot, folder: folder, name: name, key: key, token: token)
-            }
-        case .done:
-            await completeFolderList(count, folder: folder, name: name, key: key, token: token)
-        }
-    }
-
-    /// Continues a switch count after the photo's page is on screen. The main thread is free while each page is read.
+    /// Continues a switch count after the photo's page is on screen.
     private func finishFolderCount(_ count: FolderCount, folder: String?, name: String?, key: String, token: Int) async {
         var count = count
-        let outcome = await readPhotoPages(into: &count, folder: folder, name: name, key: key, token: token, stopWhenTargetFound: false)
+        let outcome = await readPhotoPages(
+            into: &count,
+            folder: folder,
+            name: name,
+            key: key,
+            token: token,
+            stopWhenTargetFound: false
+        )
         guard outcome == .done else { return }
         await completeFolderList(count, folder: folder, name: name, key: key, token: token)
         guard folderListKey == key, folderListToken == token else { return }
         await finishSwitchRecall()
     }
 
+    /// The catalog's id order. The first 200 are shown as soon as they arrive.
     private func readPhotoPages(
         into count: inout FolderCount,
         folder: String?,
@@ -1229,7 +1273,13 @@ final class LibraryBrowser {
         while folderListKey == key && folderListToken == token && !Task.isCancelled {
             let page: LibraryPage
             do {
-                page = try await client.assets(media: "photo", under: folder, name: name, cursor: count.cursor)
+                page = try await client.assets(
+                    media: "photo",
+                    under: folder,
+                    name: name,
+                    cursor: count.cursor,
+                    timeout: FolderCatalogWait.seconds
+                )
             } catch {
                 if folderListKey == key && folderListToken == token {
                     count.failed = stillPages.isEmpty && count.buffer.isEmpty
@@ -1284,25 +1334,17 @@ final class LibraryBrowser {
     private func completeFolderList(_ count: FolderCount, folder: String?, name: String?, key: String, token: Int) async {
         if count.failed {
             folderPageCounting = false
-            await session.refresh(media: "photo", under: folder, name: name)
-            guard folderListKey == key, folderListToken == token, !Task.isCancelled else {
-                abandonFolderList(key: key, token: token, name: name)
-                return
+            if rows.isEmpty {
+                notice = "Could not read this folder."
             }
-            rows = Array(session.rows.filter { !isVideo($0) }.prefix(FolderPage.limit))
             return
         }
         if !count.buffer.isEmpty {
             stillPages.append(count.buffer)
             pageCursors.append(count.tailCursor)
         }
-        let videos = await loadFolderVideos(under: folder, name: name)
-        guard folderListKey == key, folderListToken == token, !Task.isCancelled else {
-            abandonFolderList(key: key, token: token, name: name)
-            return
-        }
-        folderVideos = videos
         folderPhotoTotal = count.counted
+        folderVideos = []
         folderPageCounting = false
         if let requestedPage {
             if requestedPage == .max {
@@ -1314,8 +1356,15 @@ final class LibraryBrowser {
         } else if folderPage >= stillPages.count {
             folderPage = max(0, stillPages.count - 1)
         }
+        guard folderListKey == key, folderListToken == token, !Task.isCancelled else {
+            abandonFolderList(key: key, token: token, name: name)
+            return
+        }
         applyFolderRows()
         await noteSwitchPage()
+        if !rows.isEmpty {
+            await loadThumbnails()
+        }
     }
 
     private func publishArrivedPage(key: String) async {
@@ -1330,12 +1379,10 @@ final class LibraryBrowser {
             requestedPage = nil
         }
         applyFolderRows()
-        // Other pages stay as catalog rows. Only the page that holds the switched photo is checked here.
         if switchRecall != nil && !targetHere { return }
         await loadThumbnails()
     }
 
-    /// True once the switched photo has been read into a full page.
     private func switchTargetIsLoaded() -> Bool {
         guard let recall = switchRecall else { return false }
         if let primary = recall.primary {
@@ -1359,21 +1406,21 @@ final class LibraryBrowser {
         }
     }
 
-    /// A failed fetch keeps the page. An empty page drops the cached list so the caller can read the folder again.
-    private enum FolderPageRefresh {
-        case kept
-        case replaced
-        case dropped
-    }
-
-    private func refreshVisibleFolderPage(under folder: String?, name: String?, key: String) async -> FolderPageRefresh {
-        guard name == nil, stillPages.indices.contains(folderPage) else { return .kept }
+    /// One catalog page of the Photos root. An empty page drops the list so it can be read again.
+    private func refreshCatalogPage(under folder: String?, key: String) async -> FolderPageRefresh {
+        guard stillPages.indices.contains(folderPage) else { return .kept }
         let pageIndex = folderPage
         let cursor = pageCursors.indices.contains(pageIndex) ? pageCursors[pageIndex] : nil
         let stills: [LibraryAsset]
         let nextCursor: String
         do {
-            let page = try await client.assets(media: "photo", under: folder, name: nil, cursor: cursor)
+            let page = try await client.assets(
+                media: "photo",
+                under: folder,
+                name: nil,
+                cursor: cursor,
+                timeout: FolderCatalogWait.seconds
+            )
             guard folderListKey == key, !Task.isCancelled else { return .kept }
             session.markReachable()
             stills = page.rows.filter { !isVideo($0) }
@@ -1417,40 +1464,107 @@ final class LibraryBrowser {
                 folderPage = max(0, stillPages.count - 1)
             }
         }
-        if pageIndex == 0 {
-            let videos = await loadFolderVideos(under: folder, name: nil)
-            guard folderListKey == key, !Task.isCancelled else { return .replaced }
-            folderVideos = videos
-        }
         applyFolderRows()
         return .replaced
     }
 
-    /// Videos on the first photo page. A name walks every video page. An open folder keeps the first 200.
-    private func loadFolderVideos(under folder: String?, name: String?) async -> [LibraryAsset] {
-        var matched: [LibraryAsset] = []
-        var cursor: String?
-        var seenCursors: Set<String> = []
-        var seenUIDs: Set<String> = []
-        let walkAll = name != nil
-        while !Task.isCancelled {
-            let page: LibraryPage
-            do {
-                page = try await client.assets(media: "video", under: folder, name: name, cursor: cursor)
-            } catch {
-                break
+    /// One directory listing. Stills are split into pages of 200. Videos stay on the first page.
+    private func publishLocalFolder(
+        under folder: String?,
+        name: String?,
+        key: String,
+        token: Int,
+        keepPage: Bool
+    ) async -> FolderPageRefresh {
+        guard let folder else {
+            folderPageCounting = false
+            if rows.isEmpty {
+                notice = "Could not read this folder."
             }
-            for row in page.rows where isVideo(row) && seenUIDs.insert(row.uid).inserted {
-                if let name, !FolderNameFilter.matches(FolderNameFilter.fileName(in: row.relPath ?? ""), query: name) {
-                    continue
-                }
-                matched.append(row)
-            }
-            let next = page.nextCursor
-            if !walkAll || next.isEmpty || page.rows.isEmpty || !seenCursors.insert(next).inserted { break }
-            cursor = next
+            return .kept
         }
-        return matched
+        let root = libraryRoot
+        let listed = await Task.detached(priority: .userInitiated) {
+            FolderMediaScan.list(libraryRoot: root, folder: folder, name: name)
+        }.value
+        guard folderListKey == key, folderListToken == token, !Task.isCancelled else {
+            if !keepPage {
+                abandonFolderList(key: key, token: token, name: name)
+            }
+            return .kept
+        }
+        guard let listed else {
+            if !keepPage {
+                folderPageCounting = false
+                if rows.isEmpty {
+                    notice = "Could not read this folder."
+                }
+            }
+            return .kept
+        }
+        if listed.stills.isEmpty && listed.videos.isEmpty {
+            stillPages = []
+            pageCursors = []
+            folderVideos = []
+            folderPhotoTotal = 0
+            folderPageCounting = false
+            folderPage = 0
+            requestedPage = nil
+            rows = []
+            return .dropped
+        }
+        var thumbs: [String: String] = [:]
+        for asset in stillPages.flatMap({ $0 }) + folderVideos {
+            guard let rel = asset.relPath, let thumb = asset.thumbRel else { continue }
+            thumbs[rel] = thumb
+        }
+        let stills = listed.stills.map { fresh -> LibraryAsset in
+            guard fresh.thumbRel == nil, let rel = fresh.relPath, let kept = thumbs[rel] else { return fresh }
+            var merged = fresh
+            merged.thumbRel = kept
+            return merged
+        }
+        stillPages = Self.folderPages(stills, limit: FolderPage.limit)
+        pageCursors = Array(repeating: nil, count: stillPages.count)
+        folderVideos = listed.videos
+        folderPhotoTotal = stills.count
+        folderPageCounting = false
+        if !keepPage, let requestedPage {
+            if requestedPage == .max {
+                folderPage = max(0, stillPages.count - 1)
+            } else if stillPages.indices.contains(requestedPage) {
+                folderPage = requestedPage
+            }
+            self.requestedPage = nil
+        } else if stillPages.isEmpty {
+            folderPage = 0
+        } else if folderPage >= stillPages.count {
+            folderPage = stillPages.count - 1
+        }
+        applyFolderRows()
+        await noteSwitchPage()
+        if !rows.isEmpty {
+            await loadThumbnails()
+        }
+        return .replaced
+    }
+
+    private static func folderPages(_ stills: [LibraryAsset], limit: Int) -> [[LibraryAsset]] {
+        guard limit > 0 else { return stills.isEmpty ? [] : [stills] }
+        var pages: [[LibraryAsset]] = []
+        var buffer: [LibraryAsset] = []
+        buffer.reserveCapacity(min(limit, stills.count))
+        for still in stills {
+            buffer.append(still)
+            if buffer.count == limit {
+                pages.append(buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty {
+            pages.append(buffer)
+        }
+        return pages
     }
 
     private func applyFolderRows() {
@@ -3388,6 +3502,7 @@ final class LibraryBrowser {
             showBuiltPreview(asset, jpeg: jpeg)
         }
         await storeBuiltPreviewFacts(asset, facts: body, fetchThumbnail: true)
+        if cells[asset.uid]?.imageData != nil { return true }
         for page in stillPages {
             if let stored = page.first(where: { $0.uid == asset.uid }) {
                 return stored.thumbRel != nil
@@ -3429,19 +3544,40 @@ final class LibraryBrowser {
             picked.append(asset)
         }
         guard !picked.isEmpty else { return 0 }
-        let decoded = await decodePreviews(picked)
-        guard folderListKey == key, !Task.isCancelled else {
+        let jobs: [(LibraryAsset, URL)] = picked.compactMap { asset in
+            guard let url = fileURL(for: asset) else { return nil }
+            return (asset, url)
+        }
+        var shown = 0
+        await withTaskGroup(of: (LibraryAsset, ReducedPreview)?.self) { group in
+            for job in jobs {
+                let asset = job.0
+                let url = job.1
+                group.addTask {
+                    let reduced = await Task.detached(priority: .userInitiated) {
+                        Self.reducedPreview(for: url)
+                    }.value
+                    guard let reduced else { return nil }
+                    return (asset, ReducedPreview(facts: reduced.facts, jpeg: reduced.jpeg))
+                }
+            }
+            for await item in group {
+                guard self.folderListKey == key, !Task.isCancelled else { continue }
+                guard let item else { continue }
+                self.showBuiltPreview(item.0, jpeg: item.1.jpeg)
+                self.enqueuePreviewStore(asset: item.0, facts: item.1.facts)
+                shown += 1
+            }
+        }
+        if folderListKey != key || Task.isCancelled {
             for asset in picked {
                 previewTried.remove(asset.uid)
             }
             return 0
         }
-        var shown = 0
-        for asset in picked {
-            guard let item = decoded[asset.uid] else { continue }
-            showBuiltPreview(asset, jpeg: item.jpeg)
-            enqueuePreviewStore(asset: asset, facts: item.facts)
-            shown += 1
+        // A miss stays eligible. The next pass tries it again. A file with no URL does not.
+        for asset in picked where cells[asset.uid]?.imageData == nil && fileURL(for: asset) != nil {
+            previewTried.remove(asset.uid)
         }
         return shown
     }
@@ -3449,36 +3585,6 @@ final class LibraryBrowser {
     private struct ReducedPreview: Sendable {
         var facts: Data
         var jpeg: Data
-    }
-
-    /// ImageIO for the page on screen. The catalog is not touched here.
-    private func decodePreviews(_ assets: [LibraryAsset]) async -> [String: ReducedPreview] {
-        var jobs: [(uid: String, url: URL)] = []
-        for asset in assets {
-            if let url = fileURL(for: asset) {
-                jobs.append((asset.uid, url))
-            }
-        }
-        return await withTaskGroup(of: (String, ReducedPreview)?.self) { group in
-            for job in jobs {
-                let uid = job.uid
-                let url = job.url
-                group.addTask {
-                    let reduced = await Task.detached(priority: .userInitiated) {
-                        Self.reducedPreview(for: url)
-                    }.value
-                    guard let reduced else { return nil }
-                    return (uid, ReducedPreview(facts: reduced.facts, jpeg: reduced.jpeg))
-                }
-            }
-            var decoded: [String: ReducedPreview] = [:]
-            for await item in group {
-                if let item {
-                    decoded[item.0] = item.1
-                }
-            }
-            return decoded
-        }
     }
 
     private nonisolated static func reducedPreview(for url: URL) -> (facts: Data, jpeg: Data)? {
@@ -3544,6 +3650,7 @@ final class LibraryBrowser {
     }
 
     private func storeBuiltPreviewFacts(_ asset: LibraryAsset, facts: Data, fetchThumbnail: Bool) async {
+        guard MirrorCopy.safeUID(asset.uid) else { return }
         let generation = previewStoreGeneration
         let helper = client
         let status: Int
@@ -4361,6 +4468,30 @@ final class LibraryBrowser {
                 && cells[asset.uid]?.imageData == nil
                 && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
         }
+    }
+
+    /// Bar for a folder click. Indeterminate while the catalog page is still empty.
+    /// Determinate while this page's pictures are still arriving.
+    var folderGridMeter: TouchupMeter? {
+        if folderPageCounting && rows.isEmpty {
+            return TouchupMeter(title: FolderPreviewBuild.reading, done: 0, total: 0, fraction: nil)
+        }
+        var done = 0
+        var total = 0
+        for asset in rows where isStill(asset) {
+            if total >= FolderScanLimit.cap { break }
+            total += 1
+            if cells[asset.uid]?.imageData != nil {
+                done += 1
+            }
+        }
+        guard total > 0, done < total else { return nil }
+        return TouchupMeter(
+            title: "Reading previews.",
+            done: done,
+            total: total,
+            fraction: Double(done) / Double(total)
+        )
     }
 
     /// Shown under the slider while the page is still squares, and after oversized files stay empty.

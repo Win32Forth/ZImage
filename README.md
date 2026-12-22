@@ -10,6 +10,10 @@ Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. 
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
 
+## Not released yet
+
+The source after 2.0.0 is not a new disk image. Marketing version stays 2.0.0. The helper stays 1.9.2. Edit Copy In writes `{stem} edited.tiff` beside the original for every editor, including ZChat. The original stays. A library photograph is no longer stored onto the flattened master. Server Photos at startup still shows the catalog's first 200 photos. Opening a folder lists only the files in that folder. It does not open the folders inside it, and it does not search the catalog for them. Videos in that folder are labeled Video and are not given preview frames.
+
 ## What 2.0.0 changes
 
 The app is 2.0.0. The helper it installs stays 1.9.2. A folder lists its stills by file extension and shows how many previews are ready. Edit In includes ZChat when that app is installed. The photo on screen, including saved adjustments, is attached in ZChat. After ZChat saves a new picture from that photo, ZImager places it beside the original. A disk photo is `{name} edited.tiff`. A library photo is stored as the flattened master. The original file stays. The picture ZChat sends is about 2K on the long side. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-2.0.0-macOS.dmg`, sha256 `d438120ff8ca7abfa68a70c21c124e3a480a9832889d2e8c162afc75fba2e993`, 30879937 bytes.

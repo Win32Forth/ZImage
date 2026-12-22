@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-22 — Edit Copy In and one-folder listings
+
+- Status: done
+- Scope: not a release. Marketing version stays 2.0.0. The helper stays 1.9.2.
+- Notes: Edit Copy In replaces Edit In in the menus. Every editor, including ZChat, receives `{stem} edited.tiff` beside the original. A library photograph is no longer written onto the flattened master. The original stays, so the two can be stepped between after the copy is imported. The picture is still about 2K on the long side. Setup Edit Copy In is the setup item. The stored list key stays `ZImager.editInApps`. Server Photos at startup still shows the catalog's first 200 photos and keeps counting. Opening any folder inside Photos lists only the files in that folder on this Mac. It does not list the folders under it, and it does not ask the helper to search the catalog. Videos in that folder are labeled Video and are not given preview frames. A name filter matches the file name in that listing. The progress line stays "Reading this folder." and then "Reading previews. N of M." The 2.0.0 disk image does not include this. Do not copy a helper onto the NAS.
+
 ## 2026-12-21 — ZImager 2.0.0 disk image
 
 - Status: done

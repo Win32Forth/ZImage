@@ -10,7 +10,7 @@ nonisolated struct EditInApp: Identifiable, Equatable, Hashable, Sendable {
     var bundleID: String
     var name: String
     var bitDepth: Int
-    /// A checked application appears in the Edit In menu.
+    /// A checked application appears in the Edit Copy In menu.
     var enabled: Bool = true
 
     var id: String { bundleID }
@@ -33,40 +33,17 @@ nonisolated struct EditInApp: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Where the handed-off TIFF goes. The original photograph is never one of these URLs.
-nonisolated enum EditInPlace: Equatable, Sendable {
-    /// `handoff` is opened in the other application. `master` is the flattened TIFF, written only after that file changes.
-    case library(handoff: URL, master: URL)
-    /// The sibling beside the original is both the handoff and the stored copy.
-    case disk(sibling: URL)
+/// The copy Edit Copy In opens. It sits beside the original, which is never this file.
+nonisolated struct EditInPlace: Equatable, Sendable {
+    /// The other application opens this TIFF. A later save replaces this copy. The original stays.
+    var sibling: URL
 
-    var watched: URL {
-        switch self {
-        case .library(let handoff, _):
-            return handoff
-        case .disk(let sibling):
-            return sibling
-        }
-    }
+    var watched: URL { sibling }
 
-    var isLibrary: Bool {
-        if case .library = self { return true }
-        return false
-    }
-
-    /// A library photograph uses `.zimage/edits`. A disk photograph uses `{stem} edited.tiff`.
-    /// A non-empty uid without a folder, or a uid that is not a single path component, is refused.
-    static func make(source: URL, editsFolder: URL?, uid: String?) -> EditInPlace? {
-        let trimmed = uid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty {
-            guard isSingleComponent(trimmed), let folder = editsFolder else { return nil }
-            return .library(
-                handoff: folder.appendingPathComponent(trimmed + ".zedit.tiff"),
-                master: folder.appendingPathComponent(trimmed + ".zflat")
-            )
-        }
+    /// `{stem} edited.tiff` in the original's folder. A library photograph uses that same name.
+    static func make(source: URL) -> EditInPlace? {
         guard let name = siblingName(for: source.lastPathComponent) else { return nil }
-        return .disk(sibling: source.deletingLastPathComponent().appendingPathComponent(name))
+        return EditInPlace(sibling: source.deletingLastPathComponent().appendingPathComponent(name))
     }
 
     /// `{stem} edited.tiff`. The stem stops at 180 characters. Empty, `.`, and `..` are refused.
@@ -99,7 +76,7 @@ nonisolated struct EditInStamp: Equatable, Sendable {
     }
 }
 
-/// ZChat saves a new picture in its photos folder. This matches that notice to the file Edit In opened.
+/// ZChat saves a new picture in its photos folder. This matches that notice to the copy Edit Copy In opened.
 /// The name is the same string ZChat posts.
 nonisolated enum EditInReturn {
     static let zchatBundleID = "com.Win32Forth.ZChat"
@@ -136,7 +113,7 @@ nonisolated enum EditInWatch {
     }
 }
 
-/// The saved Edit In list. A check controls the menu. The trash can removes an application.
+/// The saved Edit Copy In list. A check controls the menu. The trash can removes an application.
 nonisolated enum EditInRoster {
     static let defaultsKey = "ZImager.editInApps"
     /// First line of a complete roster. An empty list is this line alone, so the seeded editors are not put back.

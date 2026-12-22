@@ -91,7 +91,16 @@ struct LibraryGrid: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             noticeLine
-            if let status = browser.previewStatus {
+            if let meter = browser.folderGridMeter {
+                TouchupProgressBar(
+                    meter: meter,
+                    identifier: "Server folder progress",
+                    caption: meter.total == 0
+                        ? FolderPreviewBuild.reading
+                        : FolderPreviewPrepare.progress(done: meter.done, total: meter.total)
+                )
+                .padding(.horizontal, 8)
+            } else if let status = browser.previewStatus {
                 Text(status)
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.ink)
@@ -357,7 +366,7 @@ struct LibraryGrid: View {
                 }
             }
             if !browser.isVideo(asset), !browser.isMirror, editInOffered(asset) {
-                Menu("Edit In") {
+                Menu("Edit Copy In") {
                     EditInMenuButtons(
                         model: model,
                         appsEnabled: true,
@@ -373,8 +382,8 @@ struct LibraryGrid: View {
                         }
                     )
                 }
-                .accessibilityIdentifier("Edit In")
-                .help("Setup chooses the applications. This photograph is opened, then written to a TIFF. The original stays.")
+                .accessibilityIdentifier("Edit Copy In")
+                .help("Setup chooses the applications. A copy is written beside this photograph and opened. The original stays.")
             }
             if !browser.isMirror && !model.showsServerMergePreview {
                 Button(LibraryItemMenu.rename) {

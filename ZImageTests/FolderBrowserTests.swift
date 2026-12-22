@@ -228,6 +228,46 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertTrue(FolderPreviewPrepare.targets(onPage: [folder]).isEmpty)
     }
 
+    /// The folder opened at startup is still reading when the first click arrives.
+    /// That click shows the bar at once, and both previews, without a second visit.
+    @MainActor
+    func testTheFirstFolderClickShowsPreviewsAndAProgressBar() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-first-click-\(UUID().uuidString)", isDirectory: true)
+        let album = root.appendingPathComponent("Album", isDirectory: true)
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeJPEG(width: 16, height: 16, to: root.appendingPathComponent("root.jpg"))
+        let first = album.appendingPathComponent("one.jpg")
+        let second = album.appendingPathComponent("two.jpg")
+        try writeJPEG(width: 32, height: 24, to: first)
+        try writeJPEG(width: 24, height: 32, to: second)
+
+        let model = EditorModel()
+        model.browseRoot = root
+        model.selectBrowseFolder(root)
+        model.selectBrowseFolder(album)
+
+        XCTAssertEqual(model.folderPreviewProgress, FolderPreviewBuild.reading)
+        XCTAssertEqual(model.folderPreviewMeter?.fraction, nil)
+        XCTAssertFalse(model.folderListingReady)
+
+        let one = FolderEntry(url: first, name: first.lastPathComponent, isDirectory: false)
+        let two = FolderEntry(url: second, name: second.lastPathComponent, isDirectory: false)
+        try await waitUntil {
+            model.previewJPEG(for: one) != nil && model.previewJPEG(for: two) != nil
+        }
+        try await waitUntil { model.folderPreviewMeter == nil && model.folderPreviewProgress == nil }
+
+        model.selectBrowseFolder(root)
+        model.selectBrowseFolder(album)
+        XCTAssertEqual(model.folderPreviewProgress, FolderPreviewBuild.reading)
+        try await waitUntil {
+            model.previewJPEG(for: one) != nil && model.previewJPEG(for: two) != nil
+                && model.folderPreviewMeter == nil
+        }
+    }
+
     func testSubScanListsImagesAndVideosInsideSubfolders() throws {
         let root = try makeFixture()
         defer { try? FileManager.default.removeItem(at: root) }

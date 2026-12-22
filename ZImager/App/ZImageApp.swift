@@ -131,7 +131,7 @@ struct ZImagerApp: App {
                         .disabled(!SaveEdits.isEnabled(helperUp: model.helperUp, assetUID: model.catalogAssetUID, mirrorLocked: MirrorRoster.locked()))
                 }
                 Button("Export…") { model.showExportPanel() }
-                Menu("Edit In") {
+                Menu("Edit Copy In") {
                     EditInMenuButtons(
                         model: model,
                         appsEnabled: canChooseEditInApp,
@@ -139,7 +139,7 @@ struct ZImagerApp: App {
                         choose: { app in editInFromMenu(app) }
                     )
                 }
-                .accessibilityIdentifier("Edit In")
+                .accessibilityIdentifier("Edit Copy In")
             }
             CommandGroup(replacing: .printItem) {
                 Button("Print…") { printCommand() }

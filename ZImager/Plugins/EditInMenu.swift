@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The applications, Setup Edit In, and Import Edited File. File and the context menus share this list.
+/// The applications, Setup Edit Copy In, and Import Edited File. File and the context menus share this list.
 /// Setup stays available. A checked application is a plain button when it can be chosen, so the menu does not leave it grey.
 /// Import Edited File needs the open photograph.
 struct EditInMenuButtons: View {
@@ -22,7 +22,7 @@ struct EditInMenuButtons: View {
             if !model.editInApps.isEmpty {
                 Divider()
             }
-            Button("Setup Edit In…") { model.showEditInSetup() }
+            Button("Setup Edit Copy In…") { model.showEditInSetup() }
             if importEnabled {
                 Button("Import Edited File…") { model.importEditedFile() }
             } else {
@@ -33,21 +33,21 @@ struct EditInMenuButtons: View {
     }
 }
 
-/// Checks, removes, and adds the applications Edit In offers.
+/// Checks, removes, and adds the applications Edit Copy In offers.
 struct EditInSetupPanel: View {
     @Bindable var model: EditorModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Setup Edit In")
+            Text("Setup Edit Copy In")
                 .font(.system(size: 15, weight: .semibold))
-                .accessibilityIdentifier("Setup Edit In")
-            Text("A checked application appears in the Edit In menu. The trash can removes it from the list.")
+                .accessibilityIdentifier("Setup Edit Copy In")
+            Text("A checked application appears in the Edit Copy In menu. The trash can removes it from the list.")
                 .font(.callout)
                 .foregroundStyle(ChromePalette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if model.editInRoster.isEmpty {
-                Text("No applications are in Edit In.")
+                Text("No applications are in Edit Copy In.")
                     .foregroundStyle(ChromePalette.muted)
             } else {
                 ScrollView {
@@ -67,7 +67,7 @@ struct EditInSetupPanel: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Remove \(app.name)")
-                                .help("Removes \(app.name) from Edit In.")
+                                .help("Removes \(app.name) from Edit Copy In.")
                             }
                         }
                     }

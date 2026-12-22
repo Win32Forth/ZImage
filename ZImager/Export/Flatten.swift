@@ -307,7 +307,7 @@ nonisolated enum FlattenWriter {
 
     /// Renders `state` onto `pixels` at full size, writes an LZW TIFF to `tiff`, and returns the two JPEGs.
     /// `depthFrom` chooses 8-bit or 16-bit. A second flatten passes the existing `.zflat` as `pixels`.
-    /// `bitDepth` forces 8 (sRGB) or 16 (Display P3) when Edit In already chose one. Nil keeps `depthFrom`.
+    /// `bitDepth` forces 8 (sRGB) or 16 (Display P3) when Edit Copy In already chose one. Nil keeps `depthFrom`.
     /// `heading` is the progress title. Flatten and Duplicate each pass their own.
     /// `writing` is the title while the TIFF itself is encoded.
     static func produce(

@@ -228,12 +228,6 @@ final class LibraryGridTests: XCTestCase {
         let second = photos.appendingPathComponent("second.jpg")
         try Self.writeTinyJPEG(to: first)
         try Self.writeTinyJPEG(to: second)
-        let page = Data("""
-        {"rows":[
-          {"uid":"aa-first","relPath":"Photos/2026/first.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false},
-          {"uid":"bb-second","relPath":"Photos/2026/second.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false}
-        ],"nextCursor":""}
-        """.utf8)
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
@@ -242,17 +236,16 @@ final class LibraryGridTests: XCTestCase {
             libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"rows":[],"nextCursor":""}"#.utf8))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data("{}".utf8))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data([0xFF, 0xD8]))))
         let made = await browser.previewVisibleOne()
         XCTAssertTrue(made)
-        XCTAssertEqual(fake.paths, ["/v1/assets", "/v1/assets", "/v1/assets/aa-first/facts", "/v1/assets/aa-first/thumbnail"])
-        XCTAssertEqual(browser.rows[0].thumbRel, ".zimage/cache/thumbs/aa/aa-first.jpg")
+        XCTAssertEqual(fake.paths, [])
+        let firstUID = "folder-still:Photos/2026/first.jpg"
+        XCTAssertEqual(browser.rows[0].uid, firstUID)
+        XCTAssertNil(browser.rows[0].thumbRel)
         XCTAssertNil(browser.rows[1].thumbRel)
-        XCTAssertNotNil(browser.cells["aa-first"]?.imageData)
+        XCTAssertNotNil(browser.cells[firstUID]?.imageData)
     }
 
     func testAStoredPreviewShowsBeforeTheCatalogRecordsIt() async throws {
@@ -260,15 +253,7 @@ final class LibraryGridTests: XCTestCase {
         let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xD9])
-        let cache = root.appendingPathComponent(".zimage/cache/thumbs/aa/aa-first.jpg")
-        try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try jpeg.write(to: cache)
-        let page = Data("""
-        {"rows":[
-          {"uid":"aa-first","relPath":"Photos/2026/first.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false}
-        ],"nextCursor":""}
-        """.utf8)
+        try Self.writeTinyJPEG(to: photos.appendingPathComponent("first.jpg"))
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
@@ -277,15 +262,13 @@ final class LibraryGridTests: XCTestCase {
             libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"rows":[],"nextCursor":""}"#.utf8))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.cells["aa-first"]?.imageData, jpeg)
-        XCTAssertEqual(browser.cells["aa-first"]?.placeholder, false)
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/first.jpg"])
         XCTAssertNil(browser.rows[0].thumbRel)
-        XCTAssertFalse(browser.awaitsPreviews)
         XCTAssertEqual(browser.thumbnailRequestCount, 0)
-        XCTAssertEqual(fake.paths, ["/v1/assets", "/v1/assets"])
+        XCTAssertEqual(fake.paths, [])
+        XCTAssertTrue(browser.awaitsPreviews)
     }
 
     func testThePageShowsAPreviewWhileTheCatalogStoreIsBusy() async throws {
@@ -294,31 +277,23 @@ final class LibraryGridTests: XCTestCase {
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Self.writeTinyJPEG(to: photos.appendingPathComponent("first.jpg"))
-        let page = Data("""
-        {"rows":[
-          {"uid":"aa-first","relPath":"Photos/2026/first.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false}
-        ],"nextCursor":""}
-        """.utf8)
-        let empty = Data(#"{"rows":[],"nextCursor":""}"#.utf8)
         let browser = LibraryBrowser(
-            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
-                if request.url?.path.hasSuffix("/facts") == true {
-                    try await Task.sleep(for: .seconds(8))
-                    return HelperResponse(status: 200, body: Data("{}".utf8))
-                }
-                let body = request.url?.path == "/v1/assets" && request.url?.query?.contains("cursor") != true ? page : empty
-                return HelperResponse(status: 200, body: body)
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { _ in
+                try await Task.sleep(for: .seconds(8))
+                return HelperResponse(status: 200, body: Data())
             },
             libraryRoot: root,
             openFile: { _, _ in }
         )
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         let started = Date()
         let shown = await browser.previewVisibleBatch()
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         XCTAssertEqual(shown, 1)
-        XCTAssertNotNil(browser.cells["aa-first"]?.imageData)
-        XCTAssertEqual(browser.cells["aa-first"]?.placeholder, false)
+        let uid = "folder-still:Photos/2026/first.jpg"
+        XCTAssertNotNil(browser.cells[uid]?.imageData)
+        XCTAssertEqual(browser.cells[uid]?.placeholder, false)
         XCTAssertNil(browser.rows[0].thumbRel)
         XCTAssertFalse(browser.awaitsPreviews)
     }
@@ -332,15 +307,7 @@ final class LibraryGridTests: XCTestCase {
         try Self.writeTinyJPEG(to: photos.appendingPathComponent("kept.jpg"))
         try Self.writeTinyJPEG(to: photos.appendingPathComponent("missing.jpg"))
         try Self.writeTinyJPEG(to: photos.appendingPathComponent("failed.jpg"))
-        let page = Data("""
-        {"rows":[
-          {"uid":"aa-kept","relPath":"Photos/2026/kept.jpg","ext":"jpg","mediaClass":"image","phase":"thumbed","thumbRel":".zimage/cache/thumbs/aa/aa-kept.jpg","isKeeper":false,"pinned":false},
-          {"uid":"bb-missing","relPath":"Photos/2026/missing.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","isKeeper":false,"pinned":false},
-          {"uid":"cc-failed","relPath":"Photos/2026/failed.jpg","ext":"jpg","mediaClass":"image","phase":"discovered","decodeSupport":"failed","isKeeper":false,"pinned":false}
-        ],"nextCursor":""}
-        """.utf8)
-        let empty = Data(#"{"rows":[],"nextCursor":""}"#.utf8)
-        let box = BuildPreviewReplies(page: page, empty: empty)
+        let box = BuildPreviewReplies(page: Data(), empty: Data())
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 box.reply(request)
@@ -350,7 +317,14 @@ final class LibraryGridTests: XCTestCase {
         )
         browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.rows.map(\.uid).sorted(), ["aa-kept", "bb-missing", "cc-failed"])
+        XCTAssertEqual(
+            browser.rows.map(\.uid).sorted(),
+            [
+                "folder-still:Photos/2026/failed.jpg",
+                "folder-still:Photos/2026/kept.jpg",
+                "folder-still:Photos/2026/missing.jpg",
+            ]
+        )
 
         browser.nameFilter = "lisa"
         await browser.buildMissingFolderPreviews()
@@ -359,16 +333,11 @@ final class LibraryGridTests: XCTestCase {
 
         browser.nameFilter = ""
         await browser.buildMissingFolderPreviews()
-        XCTAssertEqual(Set(box.facts), [
-            "/v1/assets/bb-missing/facts",
-            "/v1/assets/cc-failed/facts",
-        ])
-        XCTAssertEqual(browser.rows.first { $0.uid == "bb-missing" }?.thumbRel, ".zimage/cache/thumbs/bb/bb-missing.jpg")
-        XCTAssertEqual(browser.rows.first { $0.uid == "cc-failed" }?.thumbRel, ".zimage/cache/thumbs/cc/cc-failed.jpg")
-        XCTAssertEqual(browser.rows.first { $0.uid == "aa-kept" }?.thumbRel, ".zimage/cache/thumbs/aa/aa-kept.jpg")
-        XCTAssertNotNil(browser.cells["bb-missing"]?.imageData)
-        XCTAssertNotNil(browser.cells["cc-failed"]?.imageData)
-        XCTAssertEqual(browser.folderPreviewBuildNote, "Built 2 previews.")
+        XCTAssertTrue(box.facts.isEmpty)
+        XCTAssertNotNil(browser.cells["folder-still:Photos/2026/missing.jpg"]?.imageData)
+        XCTAssertNotNil(browser.cells["folder-still:Photos/2026/failed.jpg"]?.imageData)
+        XCTAssertNotNil(browser.cells["folder-still:Photos/2026/kept.jpg"]?.imageData)
+        XCTAssertEqual(browser.folderPreviewBuildNote, "Built 3 previews.")
         XCTAssertFalse(browser.folderPreviewBuildBusy)
 
         let sent = box.facts.count
@@ -512,156 +481,193 @@ final class LibraryGridTests: XCTestCase {
           {"uid":"undated","relPath":"Photos/none.mov","ext":"mov","mediaClass":"video","isKeeper":false,"pinned":false}
         ],"nextCursor":""}
         """.utf8)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-video-list-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos", isDirectory: true)
+        let year = photos.appendingPathComponent("2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: year, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0xFF]).write(to: photos.appendingPathComponent("a.jpg"))
+        try Data([0xFF]).write(to: photos.appendingPathComponent("clip.mov"))
+        try Data([0xFF]).write(to: year.appendingPathComponent("year.jpg"))
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        let empty = Data(#"{"rows":[],"nextCursor":""}"#.utf8)
+        let photoPage = Data("""
+        {"rows":[
+          {"uid":"still","relPath":"Photos/1964/a.jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
         fake.enqueue(.success(HelperResponse(status: 200, body: page)))
         await browser.reload(media: "video")
         XCTAssertEqual(browser.rows.map(\.uid), ["earlier", "later", "undated"])
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
+        fake.enqueue(.success(HelperResponse(status: 200, body: photoPage)))
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.rows.map(\.uid), ["still"])
         XCTAssertEqual(queryValue("media", fake.urls[0]), "video")
         XCTAssertEqual(queryValue("q", fake.urls[0]), "Photos/")
         XCTAssertEqual(queryValue("media", fake.urls[1]), "photo")
         XCTAssertEqual(queryValue("q", fake.urls[1]), "Photos/")
-        XCTAssertEqual(queryValue("media", fake.urls[2]), "video")
+        XCTAssertEqual(fake.urls.count, 2)
         browser.displayFolder = "Photos/2026"
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
         await browser.reload(media: "photo")
-        XCTAssertEqual(queryValue("media", fake.urls[3]), "photo")
-        XCTAssertEqual(queryValue("q", fake.urls[3]), "Photos/2026/")
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/year.jpg"])
+        XCTAssertEqual(fake.urls.count, 2)
         fake.enqueue(.success(HelperResponse(status: 200, body: page)))
         await browser.reload(media: "video")
-        XCTAssertEqual(queryValue("media", fake.urls[5]), "video")
-        XCTAssertEqual(queryValue("q", fake.urls[5]), "Photos/2026/")
+        XCTAssertEqual(queryValue("media", fake.urls[2]), "video")
+        XCTAssertEqual(queryValue("q", fake.urls[2]), "Photos/2026/")
     }
 
-    func testNameFilterIsSentWithTheDisplayedFolder() async throws {
-        let page = Data(#"{"rows":[],"nextCursor":""}"#.utf8)
+    func testPhotosRootShowsTheCatalogPageAndASubfolderStaysOnTheShare() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-root-page-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos", isDirectory: true)
+        let folder = photos.appendingPathComponent("Doran_and_Dale", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0..<12 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "loose%02d.jpg", index)))
+        }
+        try Data([0xFF]).write(to: folder.appendingPathComponent("dale.jpg"))
+        try Data(count: 4).write(to: folder.appendingPathComponent("clip.mov"))
+        let page = Data("""
+        {"rows":[
+          {"uid":"id-b","relPath":"Photos/2020/b.jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false},
+          {"uid":"id-a","relPath":"Photos/1964/a.jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.rows.map(\.uid), ["id-a", "id-b"])
+        XCTAssertEqual(browser.folderPhotoTotal, 2)
+        XCTAssertFalse(browser.folderPageCounting)
+        XCTAssertTrue(browser.session.writesEnabled)
+        XCTAssertEqual(queryValue("media", fake.urls[0]), "photo")
+        XCTAssertEqual(queryValue("q", fake.urls[0]), "Photos/")
+        XCTAssertEqual(fake.urls.count, 1)
+        XCTAssertNil(browser.notice)
+
+        browser.displayFolder = "Photos/Doran_and_Dale"
+        await browser.reload(media: "photo")
+        XCTAssertEqual(
+            Set(browser.rows.map(\.uid)),
+            ["folder-still:Photos/Doran_and_Dale/dale.jpg", "folder-video:Photos/Doran_and_Dale/clip.mov"]
+        )
+        XCTAssertEqual(fake.urls.count, 1)
+        XCTAssertEqual(browser.folderPhotoTotal, 1)
+    }
+
+    func testNameFilterIsSentWithTheDisplayedFolder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-name-one-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0xFF]).write(to: folder.appendingPathComponent("Red rose.jpg"))
+        try Data([0xFF]).write(to: folder.appendingPathComponent("blue.jpg"))
+        let fake = GridFakeListener()
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
             openFile: { _, _ in }
         )
         browser.displayFolder = "Photos/2026"
         browser.nameQuery = " Red "
         browser.applyNameFilter()
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page)))
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.nameFilter, "Red")
-        XCTAssertEqual(queryValue("q", fake.urls[0]), "Photos/2026/")
-        XCTAssertEqual(queryValue("name", fake.urls[0]), "Red")
-        XCTAssertEqual(queryValue("media", fake.urls[0]), "photo")
-        XCTAssertEqual(queryValue("name", fake.urls[1]), "Red")
-        XCTAssertEqual(queryValue("media", fake.urls[1]), "video")
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/Red rose.jpg"])
+        XCTAssertEqual(fake.urls.count, 0)
         browser.clearNameFilter()
         XCTAssertEqual(browser.nameQuery, "")
         XCTAssertEqual(browser.nameFilter, "")
     }
 
     func testNameFilterReadsPagesAfterTheFirstTwoHundred() async throws {
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        func row(_ uid: String, _ path: String, _ ext: String, _ kind: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"\#(path)","ext":"\#(ext)","mediaClass":"\#(kind)","isKeeper":false,"pinned":false}"#
-        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-name-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("day"), withIntermediateDirectories: true)
+        try Data(count: 4).write(to: folder.appendingPathComponent("red-eye.mov"))
+        try Data(count: 4).write(to: folder.appendingPathComponent("clip.mov"))
+        try Data(count: 4).write(to: folder.appendingPathComponent("day/skip.mov"))
+        try Data([0xFF]).write(to: folder.appendingPathComponent("portrait.jpg"))
+        try Data([0xFF]).write(to: folder.appendingPathComponent("Red eye test.jpg"))
+        try Data([0xFF]).write(to: folder.appendingPathComponent("red-eye-2.jpg"))
+        defer { try? FileManager.default.removeItem(at: root) }
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
         browser.displayFolder = "Photos/2026"
         browser.nameQuery = "Red"
         browser.applyNameFilter()
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(
-            [
-                row("stored", "Photos/Stored/keep.jpg", "jpg", "image"),
-                row("other", "Photos/2026/portrait.jpg", "jpg", "image"),
-            ].joined(separator: ","),
-            cursor: "200"
-        ))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(
-            [
-                row("redeye", "Photos/2026/Red eye test.jpg", "jpg", "image"),
-                row("redtwo", "Photos/2026/red-eye-2.jpg", "jpg", "image"),
-            ].joined(separator: ","),
-            cursor: ""
-        ))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(
-            [
-                row("redclip", "Photos/2026/red-eye.mov", "mov", "video"),
-                row("clip", "Photos/2026/clip.mov", "mov", "video"),
-            ].joined(separator: ","),
-            cursor: ""
-        ))))
         await browser.reload(media: "photo")
-        XCTAssertEqual(Set(browser.rows.map(\.uid)), ["redeye", "redtwo", "redclip"])
-        XCTAssertEqual(fake.urls.count, 3)
-        XCTAssertEqual(queryValue("name", fake.urls[0]), "Red")
-        XCTAssertNil(queryValue("cursor", fake.urls[0]))
-        XCTAssertEqual(queryValue("cursor", fake.urls[1]), "200")
-        XCTAssertEqual(queryValue("media", fake.urls[1]), "photo")
-        XCTAssertEqual(queryValue("media", fake.urls[2]), "video")
+        XCTAssertEqual(
+            Set(browser.rows.map(\.uid)),
+            [
+                "folder-still:Photos/2026/Red eye test.jpg",
+                "folder-still:Photos/2026/red-eye-2.jpg",
+                "folder-video:Photos/2026/red-eye.mov",
+            ]
+        )
+        XCTAssertEqual(fake.urls.count, 0)
         XCTAssertNil(browser.notice)
         XCTAssertFalse(browser.showsFolderPager)
 
         browser.clearNameFilter()
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(
-            row("portrait", "Photos/2026/portrait.jpg", "jpg", "image"),
-            cursor: "999"
-        ))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
         await browser.reload(media: "photo")
-        XCTAssertEqual(fake.urls.count, 6)
-        XCTAssertNil(queryValue("cursor", fake.urls[3]))
-        XCTAssertEqual(queryValue("cursor", fake.urls[4]), "999")
-        XCTAssertEqual(queryValue("media", fake.urls[5]), "video")
-        XCTAssertEqual(browser.rows.map(\.uid), ["portrait"])
+        XCTAssertEqual(fake.urls.count, 0)
+        XCTAssertEqual(
+            Set(browser.rows.map(\.uid)),
+            [
+                "folder-still:Photos/2026/Red eye test.jpg",
+                "folder-still:Photos/2026/portrait.jpg",
+                "folder-still:Photos/2026/red-eye-2.jpg",
+                "folder-video:Photos/2026/clip.mov",
+                "folder-video:Photos/2026/red-eye.mov",
+            ]
+        )
         XCTAssertFalse(browser.showsFolderPager)
     }
 
     func testServerFolderPagerStepsThroughPhotosPastTwoHundred() async throws {
-        func row(_ uid: String, _ path: String, _ ext: String, _ kind: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"\#(path)","ext":"\#(ext)","mediaClass":"\#(kind)","isKeeper":false,"pinned":false}"#
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-page-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0...200 {
+            try Data([0xFF]).write(to: folder.appendingPathComponent(String(format: "p%03d.jpg", index)))
         }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        let first = (0..<200).map {
-            row(String(format: "p%03d", $0), String(format: "Photos/p%03d.jpg", $0), "jpg", "image")
-        }.joined(separator: ",")
-        let tail = row("p200", "Photos/p200.jpg", "jpg", "image")
-        let clip = row("clip", "Photos/zzz.mp4", "mp4", "video")
+        try Data(count: 4).write(to: folder.appendingPathComponent("zzz.mp4"))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clipUID = "folder-video:Photos/2026/zzz.mp4"
+        let firstStill = "folder-still:Photos/2026/p000.jpg"
+        let lastStill = "folder-still:Photos/2026/p200.jpg"
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
         browser.displayFolder = "Photos/2026"
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(tail, cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(clip, cursor: ""))))
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.folderPhotoTotal, 201)
         XCTAssertTrue(browser.showsFolderPager)
@@ -670,175 +676,142 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertFalse(browser.folderPageCanGoBack)
         XCTAssertTrue(browser.folderPageCanGoForward)
         XCTAssertEqual(browser.rows.count, 201)
-        XCTAssertEqual(browser.rows.first?.uid, "p000")
-        XCTAssertEqual(browser.rows.last?.uid, "clip")
-        XCTAssertEqual(fake.urls.count, 3)
-        XCTAssertNil(queryValue("cursor", fake.urls[0]))
-        XCTAssertEqual(queryValue("cursor", fake.urls[1]), "c1")
-        XCTAssertEqual(queryValue("media", fake.urls[2]), "video")
+        XCTAssertEqual(browser.rows.first { $0.mediaClass != "video" }?.uid, firstStill)
+        XCTAssertTrue(browser.rows.contains { $0.uid == clipUID })
+        XCTAssertEqual(fake.urls.count, 0)
 
         await browser.showNextFolderPage()
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
+        XCTAssertEqual(browser.rows.map(\.uid), [lastStill])
         XCTAssertEqual(browser.folderPagerRange, "201\u{2013}201 of 201")
         XCTAssertTrue(browser.folderPageCanGoBack)
         XCTAssertFalse(browser.folderPageCanGoForward)
-        XCTAssertEqual(fake.urls.count, 3)
+        XCTAssertEqual(fake.urls.count, 0)
 
         await browser.showLastFolderPage()
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
+        XCTAssertEqual(browser.rows.map(\.uid), [lastStill])
         await browser.showFirstFolderPage()
         XCTAssertEqual(browser.rows.count, 201)
-        XCTAssertEqual(browser.rows.last?.uid, "clip")
+        XCTAssertTrue(browser.rows.contains { $0.uid == clipUID })
         await browser.showNextFolderPage()
         await browser.showPreviousFolderPage()
-        XCTAssertEqual(browser.rows.first?.uid, "p000")
-        XCTAssertEqual(fake.urls.count, 3)
+        XCTAssertEqual(browser.rows.first { $0.mediaClass != "video" }?.uid, firstStill)
+        XCTAssertEqual(fake.urls.count, 0)
 
-        let before = fake.urls.count
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(clip, cursor: ""))))
         await browser.reload(media: "photo")
-        XCTAssertEqual(fake.urls.count, before + 2)
-        XCTAssertNil(queryValue("cursor", fake.urls[before]))
-        XCTAssertEqual(queryValue("media", fake.urls[before + 1]), "video")
+        XCTAssertEqual(fake.urls.count, 0)
         XCTAssertEqual(browser.rows.count, 201)
         XCTAssertEqual(browser.folderPhotoTotal, 201)
-        XCTAssertEqual(browser.rows.last?.uid, "clip")
+        XCTAssertTrue(browser.rows.contains { $0.uid == clipUID })
 
         await browser.showNextFolderPage()
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(tail, cursor: ""))))
         await browser.reload(media: "photo")
-        let refreshed = fake.urls[fake.urls.count - 1]
-        XCTAssertEqual(queryValue("media", refreshed), "photo")
-        XCTAssertEqual(queryValue("cursor", refreshed), "c1")
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
-        XCTAssertEqual(fake.urls.count, before + 3)
+        XCTAssertEqual(browser.rows.map(\.uid), [lastStill])
+        XCTAssertEqual(fake.urls.count, 0)
     }
 
     func testLaterFolderPageKeepsPreviewsThatWereAlreadyMade() async throws {
-        func row(_ uid: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
-        }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-page-preview-\(UUID().uuidString)", isDirectory: true)
-        let photos = root.appendingPathComponent("Photos", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        try Self.writeTinyJPEG(to: photos.appendingPathComponent("p000.jpg"))
-        try Self.writeTinyJPEG(to: photos.appendingPathComponent("p200.jpg"))
-        let first = (0..<200).map { row(String(format: "p%03d", $0)) }.joined(separator: ",")
-        let fake = GridFakeListener()
+        for index in 0...200 {
+            let url = photos.appendingPathComponent(String(format: "p%03d.jpg", index))
+            if index == 0 || index == 200 {
+                try Self.writeTinyJPEG(to: url)
+            } else {
+                try Data([0xFF]).write(to: url)
+            }
+        }
+        let firstUID = "folder-still:Photos/2026/p000.jpg"
+        let lastUID = "folder-still:Photos/2026/p200.jpg"
         let browser = LibraryBrowser(
-            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
-                try await fake.send(request)
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { _ in
+                throw URLError(.cannotConnectToHost)
             },
             libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("p200"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data("{}".utf8))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data([0xFF, 0xD8]))))
         let firstPreview = await browser.previewVisibleOne()
         XCTAssertTrue(firstPreview)
-        XCTAssertNotNil(browser.rows.first { $0.uid == "p000" }?.thumbRel)
+        XCTAssertNotNil(browser.cells[firstUID]?.imageData)
 
         await browser.showNextFolderPage()
         XCTAssertTrue(browser.awaitsPreviews)
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data("{}".utf8))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data([0xFF, 0xD8]))))
+        XCTAssertEqual(browser.rows.map(\.uid), [lastUID])
         let secondPreview = await browser.previewVisibleOne()
         XCTAssertTrue(secondPreview)
-        XCTAssertNotNil(browser.rows.first { $0.uid == "p200" }?.thumbRel)
+        XCTAssertNotNil(browser.cells[lastUID]?.imageData)
 
         await browser.showFirstFolderPage()
-        XCTAssertNotNil(browser.rows.first { $0.uid == "p000" }?.thumbRel)
+        XCTAssertNotNil(browser.cells[firstUID]?.imageData)
         await browser.showNextFolderPage()
-        XCTAssertNotNil(browser.rows.first { $0.uid == "p200" }?.thumbRel)
+        XCTAssertNotNil(browser.cells[lastUID]?.imageData)
         XCTAssertFalse(browser.awaitsPreviews)
     }
 
     func testALaterPageIsNotScannedUntilItIsShown() async throws {
-        func row(_ uid: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
-        }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-folder-rest-\(UUID().uuidString)", isDirectory: true)
-        let photos = root.appendingPathComponent("Photos", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        try Self.writeTinyJPEG(to: photos.appendingPathComponent("p200.jpg"))
-        let first = (0..<200).map { row(String(format: "p%03d", $0)) }.joined(separator: ",")
-        let fake = GridFakeListener()
+        for index in 0...200 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
+        }
         let browser = LibraryBrowser(
-            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
-                try await fake.send(request)
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { _ in
+                throw URLError(.cannotConnectToHost)
             },
             libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("p200"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.folderPage, 0)
-        XCTAssertEqual(browser.rows.first?.uid, "p000")
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data("{}".utf8))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: Data([0xFF, 0xD8]))))
+        XCTAssertEqual(browser.rows.first?.uid, "folder-still:Photos/2026/p000.jpg")
         let made = await browser.previewNextFolderStill()
         let offscreen = await browser.previewOffscreenBatch()
         XCTAssertFalse(made)
         XCTAssertEqual(offscreen, 0)
         XCTAssertEqual(browser.folderPage, 0)
-        XCTAssertEqual(browser.rows.first?.uid, "p000")
-        XCTAssertNil(browser.rows.first { $0.uid == "p000" }?.thumbRel)
+        XCTAssertEqual(browser.rows.first?.uid, "folder-still:Photos/2026/p000.jpg")
+        XCTAssertNil(browser.rows.first?.thumbRel)
         XCTAssertTrue(browser.awaitsPreviews)
         await browser.showNextFolderPage()
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/p200.jpg"])
         XCTAssertNil(browser.rows.first?.thumbRel)
         XCTAssertTrue(browser.awaitsPreviews)
         XCTAssertNotEqual(browser.previewStatus, "Making previews for the rest of this folder.")
     }
 
     func testServerFolderOfExactlyTwoHundredHidesThePager() async throws {
-        func row(_ index: Int) -> String {
-            let uid = String(format: "p%03d", index)
-            return #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-exact-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0..<200 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
         }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        let full = (0..<200).map(row).joined(separator: ",")
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(full, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.folderPhotoTotal, 200)
         XCTAssertFalse(browser.showsFolderPager)
         XCTAssertEqual(browser.rows.count, 200)
-        XCTAssertEqual(fake.urls.count, 3)
-        XCTAssertEqual(queryValue("cursor", fake.urls[1]), "c1")
-        XCTAssertEqual(queryValue("media", fake.urls[2]), "video")
+        XCTAssertEqual(fake.urls.count, 0)
         await browser.showNextFolderPage()
         await browser.showLastFolderPage()
         XCTAssertEqual(browser.rows.count, 200)
         XCTAssertFalse(browser.folderPageCanGoForward)
-        XCTAssertEqual(fake.urls.count, 3)
+        XCTAssertEqual(fake.urls.count, 0)
     }
 
     func testFolderTreeListsDirectoriesOnly() throws {
@@ -859,6 +832,26 @@ final class LibraryGridTests: XCTestCase {
             ["Photos/2026/day"]
         )
         XCTAssertEqual(LibraryFolderScan.childFolders(libraryRoot: root, parent: "Photos/2026/day"), [])
+        try Data(count: 4).write(to: photos.appendingPathComponent("2026/day/clip.mp4"))
+        try Data(count: 4).write(to: photos.appendingPathComponent("2026/day/note.jpg"))
+        try Data(count: 4).write(to: photos.appendingPathComponent("2026/day/.hidden.mp4"))
+        try FileManager.default.createDirectory(at: photos.appendingPathComponent("2026/day/fake.mp4"), withIntermediateDirectories: true)
+        XCTAssertEqual(
+            FolderVideoScan.videos(libraryRoot: root, folder: "Photos/2026/day", name: nil).map(\.relPath),
+            ["Photos/2026/day/clip.mp4"]
+        )
+        XCTAssertEqual(
+            FolderVideoScan.videos(libraryRoot: root, folder: "Photos/2026", name: nil),
+            []
+        )
+        XCTAssertEqual(
+            FolderVideoScan.videos(libraryRoot: root, folder: "Photos/2026/day", name: "CLIP").map(\.uid),
+            ["folder-video:Photos/2026/day/clip.mp4"]
+        )
+        XCTAssertEqual(
+            FolderVideoScan.videos(libraryRoot: root, folder: "Photos/2026/day", name: "nope"),
+            []
+        )
         let lowerRoot = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-tree-lower-\(UUID().uuidString)", isDirectory: true)
         let lowerPhotos = lowerRoot.appendingPathComponent("photos", isDirectory: true)
         try FileManager.default.createDirectory(at: lowerPhotos.appendingPathComponent("1998"), withIntermediateDirectories: true)
@@ -1099,31 +1092,27 @@ final class LibraryGridTests: XCTestCase {
     }
 
     func testRescanChecksTheOpenPageAndDoesNotWalkTheFolder() async throws {
-        func row(_ uid: String, _ path: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"\#(path)","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-rescan-page-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0...200 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
         }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        let first = (0..<200).map { row(String(format: "p%03d", $0), String(format: "Photos/1964/p%03d.jpg", $0)) }.joined(separator: ",")
-        let video = #"{"uid":"clip","relPath":"Photos/1964/clip.mp4","ext":"mp4","mediaClass":"video","isKeeper":false,"pinned":false}"#
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        browser.displayFolder = "Photos"
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("p200", "Photos/1964/p200.jpg"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(video, cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         XCTAssertEqual(browser.folderPage, 0)
-        XCTAssertEqual(browser.rows.count, 201)
+        XCTAssertEqual(browser.rows.count, 200)
         await browser.showNextFolderPage()
-        XCTAssertEqual(browser.rows.map(\.relPath), ["Photos/1964/p200.jpg"])
+        XCTAssertEqual(browser.rows.map(\.relPath), ["Photos/2026/p200.jpg"])
 
         let before = fake.callCount
         fake.enqueue(.success(HelperResponse(status: 404, body: Data())))
@@ -1139,8 +1128,8 @@ final class LibraryGridTests: XCTestCase {
             var paths: [String]
         }
         let posted = try JSONDecoder().decode(Posted.self, from: fake.bodies.last ?? Data())
-        XCTAssertEqual(posted.prefix, "Photos")
-        XCTAssertEqual(posted.paths, ["Photos/1964/p200.jpg"])
+        XCTAssertEqual(posted.prefix, "Photos/2026")
+        XCTAssertEqual(posted.paths, ["Photos/2026/p200.jpg"])
         XCTAssertEqual(browser.notice, FolderPageRescan.helperNotice)
     }
 
@@ -1161,37 +1150,34 @@ final class LibraryGridTests: XCTestCase {
     }
 
     func testEmptyFolderRefreshClearsTheGrid() async throws {
-        func row(_ uid: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-empty-refresh-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0...200 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
         }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        let first = (0..<200).map { row(String(format: "p%03d", $0)) }.joined(separator: ",")
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        let empty = page("", cursor: "")
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("p200"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         await browser.showNextFolderPage()
-        XCTAssertEqual(browser.rows.map(\.uid), ["p200"])
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/p200.jpg"])
         XCTAssertTrue(browser.showsFolderPager)
         XCTAssertEqual(browser.folderPhotoTotal, 201)
-        browser.selectedUID = "p200"
-        browser.selectedUIDs = ["p200"]
+        browser.selectedUID = "folder-still:Photos/2026/p200.jpg"
+        browser.selectedUIDs = ["folder-still:Photos/2026/p200.jpg"]
 
         let before = fake.callCount
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
-        fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
+        for item in try FileManager.default.contentsOfDirectory(at: photos, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: item)
+        }
         await browser.reload(media: "photo")
         XCTAssertTrue(browser.rows.isEmpty)
         XCTAssertFalse(browser.showsFolderPager)
@@ -1199,71 +1185,71 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.folderPage, 0)
         XCTAssertNil(browser.selectedUID)
         XCTAssertTrue(browser.selectedUIDs.isEmpty)
-        XCTAssertGreaterThan(fake.callCount, before + 1)
+        XCTAssertEqual(fake.callCount, before)
     }
 
     func testFailedFolderRefreshKeepsThePage() async throws {
-        func row(_ uid: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
-        }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-keep-refresh-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0xFF]).write(to: photos.appendingPathComponent("keep.jpg"))
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("keep"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.rows.map(\.uid), ["keep"])
-        browser.selectedUID = "keep"
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/keep.jpg"])
+        browser.selectedUID = "folder-still:Photos/2026/keep.jpg"
         let before = fake.callCount
-        fake.enqueue(.failure(URLError(.timedOut)))
+        try FileManager.default.removeItem(at: photos)
+        try Data([0xFF]).write(to: photos)
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.rows.map(\.uid), ["keep"])
-        XCTAssertEqual(browser.selectedUID, "keep")
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/2026/keep.jpg"])
+        XCTAssertEqual(browser.selectedUID, "folder-still:Photos/2026/keep.jpg")
         XCTAssertEqual(browser.folderPhotoTotal, 1)
-        XCTAssertEqual(fake.callCount, before + 1)
+        XCTAssertEqual(fake.callCount, before)
     }
 
     func testShorterFolderRefreshDropsLaterPages() async throws {
-        func row(_ uid: String) -> String {
-            #"{"uid":"\#(uid)","relPath":"Photos/\#(uid).jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-shorter-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0...200 {
+            try Data([0xFF]).write(to: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
         }
-        func page(_ rows: String, cursor: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
-        }
-        let first = (0..<200).map { row(String(format: "p%03d", $0)) }.joined(separator: ",")
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
                 try await fake.send(request)
             },
-            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            libraryRoot: root,
             openFile: { _, _ in }
         )
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(first, cursor: "c1"))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(row("p200"), cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        browser.displayFolder = "Photos/2026"
         await browser.reload(media: "photo")
         XCTAssertTrue(browser.showsFolderPager)
         XCTAssertEqual(browser.folderPhotoTotal, 201)
 
         let before = fake.callCount
-        let left = [row("p000"), row("p001")].joined(separator: ",")
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(left, cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
+        for index in 2...200 {
+            try FileManager.default.removeItem(at: photos.appendingPathComponent(String(format: "p%03d.jpg", index)))
+        }
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.rows.map(\.uid), ["p000", "p001"])
+        XCTAssertEqual(
+            browser.rows.map(\.uid),
+            ["folder-still:Photos/2026/p000.jpg", "folder-still:Photos/2026/p001.jpg"]
+        )
         XCTAssertEqual(browser.folderPhotoTotal, 2)
         XCTAssertFalse(browser.showsFolderPager)
         XCTAssertFalse(browser.folderPageCanGoForward)
-        XCTAssertEqual(fake.callCount, before + 2)
+        XCTAssertEqual(fake.callCount, before)
     }
 
     func testDeleteAllClearsALoadedRemovedFolder() async throws {
@@ -1276,7 +1262,6 @@ final class LibraryGridTests: XCTestCase {
         func page(_ rows: String, cursor: String) -> Data {
             Data(#"{"rows":[\#(rows)],"nextCursor":"\#(cursor)"}"#.utf8)
         }
-        let still = #"{"uid":"gone","relPath":"Photos/_Removed/a.jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
@@ -1286,12 +1271,10 @@ final class LibraryGridTests: XCTestCase {
             openFile: { _, _ in }
         )
         browser.displayFolder = "Photos/_Removed"
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(still, cursor: ""))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page("", cursor: ""))))
         await browser.reload(media: "photo")
-        XCTAssertEqual(browser.rows.map(\.uid), ["gone"])
-        browser.selectedUID = "gone"
-        browser.selectedUIDs = ["gone"]
+        XCTAssertEqual(browser.rows.map(\.uid), ["folder-still:Photos/_Removed/a.jpg"])
+        browser.selectedUID = "folder-still:Photos/_Removed/a.jpg"
+        browser.selectedUIDs = ["folder-still:Photos/_Removed/a.jpg"]
 
         let scan = Data(#"{"prefix":"Photos/_Removed","runState":"completed","phase":"","done":1,"total":1,"added":0,"removed":1}"#.utf8)
         let empty = page("", cursor: "")
@@ -1462,7 +1445,6 @@ final class LibraryGridTests: XCTestCase {
         func page(_ rows: String) -> Data {
             Data(#"{"rows":[\#(rows)],"nextCursor":""}"#.utf8)
         }
-        let still = #"{"uid":"move-me","relPath":"Photos/_Review/a.jpg","ext":"jpg","mediaClass":"image","isKeeper":false,"pinned":false}"#
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
@@ -1472,10 +1454,9 @@ final class LibraryGridTests: XCTestCase {
             openFile: { _, _ in }
         )
         browser.displayFolder = "Photos/_Review"
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(still))))
-        fake.enqueue(.success(HelperResponse(status: 200, body: page(""))))
         await browser.reload(media: "photo")
-        browser.selectedUIDs = ["move-me"]
+        browser.selectedUID = browser.rows[0].uid
+        browser.selectedUIDs = [browser.rows[0].uid]
         let scan = Data(#"{"prefix":"Photos/_Review","runState":"completed","phase":"","done":1,"total":1,"added":0,"removed":1}"#.utf8)
         let empty = page("")
         for _ in 0..<4 {

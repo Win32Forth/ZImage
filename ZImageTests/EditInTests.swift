@@ -5,23 +5,11 @@ import XCTest
 @testable import ZImager
 
 final class EditInTests: XCTestCase {
-    func testDiskSiblingKeepsOneNameAndLibraryUsesTheEditsFolder() {
+    func testTheCopySitsBesideTheOriginal() {
         let source = URL(fileURLWithPath: "/tmp/Day.jpg")
-        let folder = URL(fileURLWithPath: "/Volumes/lib/.zimage/edits", isDirectory: true)
-        let disk = EditInPlace.make(source: source, editsFolder: nil, uid: nil)
-        XCTAssertEqual(disk, .disk(sibling: URL(fileURLWithPath: "/tmp/Day edited.tiff")))
-        XCTAssertEqual(EditInPlace.make(source: source, editsFolder: folder, uid: "  "), disk)
-
-        let library = EditInPlace.make(source: source, editsFolder: folder, uid: "abc")
-        XCTAssertEqual(
-            library,
-            .library(
-                handoff: folder.appendingPathComponent("abc.zedit.tiff"),
-                master: folder.appendingPathComponent("abc.zflat")
-            )
-        )
-        XCTAssertNil(EditInPlace.make(source: source, editsFolder: folder, uid: "a/b"))
-        XCTAssertNil(EditInPlace.make(source: source, editsFolder: nil, uid: "abc"))
+        let copy = EditInPlace(sibling: URL(fileURLWithPath: "/tmp/Day edited.tiff"))
+        XCTAssertEqual(EditInPlace.make(source: source), copy)
+        XCTAssertEqual(copy.watched, copy.sibling)
         XCTAssertNil(EditInPlace.siblingName(for: "."))
         XCTAssertNil(EditInPlace.siblingName(for: ".."))
         XCTAssertNil(EditInPlace.siblingName(for: ""))

@@ -76,7 +76,9 @@ final class EditorModel {
     private var mergePreviewRenderToken = 0
     private var mergePreviewRendering = false
     var folderListingReady = false
-    /// Done and total while this page's previews are being read. Nil when that page is ready.
+    /// Bar above the disk folder grid. Nil when the page on screen has its previews.
+    var folderPreviewMeter: TouchupMeter?
+    /// Words on that bar. "Reading this folder." while the names load, then "Reading previews. N of M."
     var folderPreviewProgress: String?
     var folderMessage: String?
     var showsFolderGrid = false {
@@ -232,9 +234,9 @@ final class EditorModel {
     var touchupMeter: TouchupMeter?
     /// True while Flatten or Duplicate is rendering the full-size TIFF.
     var flattenBusy = false
-    /// True while Edit In is writing the TIFF it hands off, or storing the other application's TIFF.
+    /// True while Edit Copy In is writing the TIFF copy, or storing the other application's picture onto that copy.
     var editInBusy = false
-    /// Every application Setup Edit In lists, including ones that are unchecked or not installed.
+    /// Every application Setup Edit Copy In lists, including ones that are unchecked or not installed.
     private(set) var editInRoster: [EditInApp] = EditInRoster.load { bundleID in
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
     }
@@ -250,16 +252,16 @@ final class EditorModel {
     /// Saves from ZChat run one after another.
     @ObservationIgnored
     private var editInReturnChain: Task<Void, Never>?
-    /// The progress bar belongs to Edit In. Opening another photograph clears that bar only.
+    /// The progress bar belongs to Edit Copy In. Opening another photograph clears that bar only.
     @ObservationIgnored
     private var editInMeter = false
     /// The application to run once this photograph, and its saved adjustments, have finished opening.
     @ObservationIgnored
     private var pendingEditIn: PendingEditIn?
-    /// This open is the one Edit In asked for. A later open of another file drops the pending application.
+    /// This open is the one Edit Copy In asked for. A later open of another file drops the pending application.
     @ObservationIgnored
     private var openingForEditIn = false
-    /// Library adjustments for this open are still being read. Edit In waits until that read finishes.
+    /// Library adjustments for this open are still being read. Edit Copy In waits until that read finishes.
     @ObservationIgnored
     private var catalogAttachOpenGeneration: Int?
 
@@ -3088,7 +3090,8 @@ final class EditorModel {
         guard let folderURL else { return }
         folderPage = 0
         folderListingReady = false
-        folderPreviewProgress = nil
+        folderPreviewMeter = TouchupMeter(title: FolderPreviewBuild.reading, done: 0, total: 0, fraction: nil)
+        folderPreviewProgress = FolderPreviewBuild.reading
         folderGeneration += 1
         let generation = folderGeneration
         let url = folderURL
@@ -3105,6 +3108,7 @@ final class EditorModel {
                 self.folderSelectionOrder = []
                 self.folderSelectionAnchor = nil
                 self.folderListingReady = true
+                self.folderPreviewMeter = nil
                 self.folderPreviewProgress = nil
                 self.folderMessage = "Could not read this folder."
                 return
@@ -3205,48 +3209,82 @@ final class EditorModel {
         return FolderPreviewCache.hasJPEG(for: entry.url)
     }
 
-    /// Builds a few previews at a time, off the main thread, and shows each as soon as it is ready.
+    /// Builds a few previews at a time, off the main thread, and shows each file as soon as its JPEG exists.
+    /// A file is not counted done until that JPEG is stored, so a miss on the first read is tried once more.
     /// Only the page on screen is scanned, and never more than 2,000 photos. Another page starts when it is shown.
-    /// The grid shows how many of that page are done.
+    /// The bar above the grid shows how many of that page are done.
     private func preparePreviews(for entries: [FolderEntry], generation: Int) {
         guard !entries.isEmpty else {
+            folderPreviewMeter = nil
             folderPreviewProgress = nil
             return
         }
-        Task {
-            var done = Set<String>()
+        Task { @MainActor in
+            var settled = Set<String>()
+            var failures: [String: Int] = [:]
             while generation == self.folderGeneration {
                 let visible = FolderPreviewPrepare.targets(onPage: self.pagedFolderEntries)
                 let total = visible.count
-                let finished = visible.reduce(into: 0) { count, url in
-                    if done.contains(FolderEntry.cacheKey(for: url)) { count += 1 }
-                }
-                if total == 0 || finished >= total {
-                    if generation != self.folderGeneration { return }
-                    self.folderPreviewProgress = nil
-                    let page = self.folderPage
-                    let filter = self.folderNameFilter
-                    while generation == self.folderGeneration
-                        && self.folderPage == page
-                        && self.folderNameFilter == filter {
-                        try? await Task.sleep(for: .milliseconds(200))
-                    }
+                if total == 0 {
+                    self.notePreviewRead(done: 0, total: 0)
+                    if await self.folderPreviewPageStays(generation) { return }
                     continue
                 }
-                if generation != self.folderGeneration { return }
-                self.folderPreviewProgress = FolderPreviewPrepare.progress(done: finished, total: total)
-                var batch: [URL] = []
-                while batch.count < 4 {
-                    guard let imageURL = FolderPreviewQueue.nextURL(visible: visible, done: done) else { break }
-                    done.insert(FolderEntry.cacheKey(for: imageURL))
-                    batch.append(imageURL)
+                let wanted = visible.filter { url in
+                    let key = FolderEntry.cacheKey(for: url)
+                    return !settled.contains(key) && self.previewJPEGByPath[key] == nil
                 }
-                if batch.isEmpty { continue }
-                let loaded: [(String, URL?, Data?)] = await withTaskGroup(of: (String, URL?, Data?).self) { group in
+                if !wanted.isEmpty {
+                    let stored = await Task.detached(priority: .userInitiated) {
+                        wanted.compactMap { url -> FolderPreviewCache.StoredPreview? in
+                            guard let jpeg = FolderPreviewCache.existingJPEG(for: url) else { return nil }
+                            return FolderPreviewCache.StoredPreview(
+                                key: FolderEntry.cacheKey(for: url),
+                                jpeg: jpeg,
+                                edited: FolderPreviewCache.readEditedJPEG(for: url)
+                            )
+                        }
+                    }.value
+                    guard generation == self.folderGeneration else { return }
+                    for item in stored {
+                        self.previewJPEGByPath[item.key] = item.jpeg
+                        if let edited = item.edited {
+                            self.editedPreviewData[item.key] = edited
+                        }
+                        settled.insert(item.key)
+                    }
+                }
+                var ready = self.previewReadCount(visible: visible, settled: settled)
+                if ready >= total {
+                    self.notePreviewRead(done: ready, total: total)
+                    if await self.folderPreviewPageStays(generation) { return }
+                    continue
+                }
+                self.notePreviewRead(done: ready, total: total)
+                var batch: [URL] = []
+                for url in visible {
+                    if batch.count == 4 { break }
+                    let key = FolderEntry.cacheKey(for: url)
+                    if settled.contains(key) || self.previewJPEGByPath[key] != nil { continue }
+                    if (failures[key] ?? 0) >= 2 {
+                        settled.insert(key)
+                        continue
+                    }
+                    batch.append(url)
+                }
+                ready = self.previewReadCount(visible: visible, settled: settled)
+                if batch.isEmpty {
+                    self.notePreviewRead(done: ready, total: total)
+                    await Task.yield()
+                    continue
+                }
+                self.notePreviewRead(done: ready, total: total)
+                var stale = false
+                await withTaskGroup(of: (String, URL?, Data?).self) { group in
                     for imageURL in batch {
                         let key = FolderEntry.cacheKey(for: imageURL)
                         group.addTask {
-                            let pair = await Task.detached { () -> (URL?, Data?) in
+                            let pair = await Task.detached(priority: .userInitiated) { () -> (URL?, Data?) in
                                 let original = try? FolderPreviewCache.ensureJPEG(for: imageURL)
                                 let edited = FolderPreviewCache.readEditedJPEG(for: imageURL)
                                 return (original, edited)
@@ -3254,31 +3292,67 @@ final class EditorModel {
                             return (key, pair.0, pair.1)
                         }
                     }
-                    var rows: [(String, URL?, Data?)] = []
-                    for await row in group {
-                        rows.append(row)
+                    for await item in group {
+                        if generation != self.folderGeneration {
+                            stale = true
+                            return
+                        }
+                        if let jpeg = item.1 {
+                            self.previewJPEGByPath[item.0] = jpeg
+                            settled.insert(item.0)
+                        } else {
+                            let misses = (failures[item.0] ?? 0) + 1
+                            failures[item.0] = misses
+                            if misses >= 2 {
+                                settled.insert(item.0)
+                            }
+                        }
+                        if let edited = item.2 {
+                            self.editedPreviewData[item.0] = edited
+                        }
+                        let nowVisible = FolderPreviewPrepare.targets(onPage: self.pagedFolderEntries)
+                        let nowReady = self.previewReadCount(visible: nowVisible, settled: settled)
+                        self.notePreviewRead(done: nowReady, total: nowVisible.count)
                     }
-                    return rows
                 }
-                guard generation == self.folderGeneration else { return }
-                for item in loaded {
-                    if let jpeg = item.1 {
-                        self.previewJPEGByPath[item.0] = jpeg
-                    }
-                    if let edited = item.2 {
-                        self.editedPreviewData[item.0] = edited
-                    }
-                }
-                let nowVisible = FolderPreviewPrepare.targets(onPage: self.pagedFolderEntries)
-                let nowDone = nowVisible.reduce(into: 0) { count, url in
-                    if done.contains(FolderEntry.cacheKey(for: url)) { count += 1 }
-                }
-                if nowVisible.isEmpty || nowDone >= nowVisible.count {
-                    self.folderPreviewProgress = nil
-                } else {
-                    self.folderPreviewProgress = FolderPreviewPrepare.progress(done: nowDone, total: nowVisible.count)
-                }
+                if stale || generation != self.folderGeneration { return }
                 await Task.yield()
+            }
+        }
+    }
+
+    /// True when this folder was replaced. False when the page or the name filter changed.
+    private func folderPreviewPageStays(_ generation: Int) async -> Bool {
+        let page = folderPage
+        let filter = folderNameFilter
+        while generation == folderGeneration && folderPage == page && folderNameFilter == filter {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return generation != folderGeneration
+    }
+
+    /// Puts the preview bar on the grid. A finished page clears it.
+    private func notePreviewRead(done: Int, total: Int) {
+        guard total > 0, done < total else {
+            folderPreviewMeter = nil
+            folderPreviewProgress = nil
+            return
+        }
+        folderPreviewMeter = TouchupMeter(
+            title: "Reading previews.",
+            done: done,
+            total: total,
+            fraction: Double(done) / Double(total)
+        )
+        folderPreviewProgress = FolderPreviewPrepare.progress(done: done, total: total)
+    }
+
+    /// Photos on this page that already have a picture, or that will not be tried again.
+    private func previewReadCount(visible: [URL], settled: Set<String>) -> Int {
+        visible.reduce(into: 0) { count, url in
+            let key = FolderEntry.cacheKey(for: url)
+            if settled.contains(key) || previewJPEGByPath[key] != nil || editedPreviewData[key] != nil {
+                count += 1
             }
         }
     }
@@ -3488,17 +3562,17 @@ final class EditorModel {
     }
 
     /// A still photograph is open. Earlier adjustments are not required.
-    /// A video, the page picker, and a flatten or Edit In already in progress leave it off.
+    /// A video, the page picker, and a flatten or Edit Copy In already in progress leave it off.
     var canFlattenPhoto: Bool {
         !flattenBusy && !exportBusy && !editInBusy && !showsVideo && !showsPDFPicker && proxy != nil && sourceFileURL != nil
     }
 
-    /// Edit In is Flatten's handoff. The mirror does not receive it. A disk photograph has no catalog id, so it stays available.
+    /// Edit Copy In writes a TIFF beside the original. The mirror does not receive it. A disk photograph has no catalog id, so it stays available.
     var canEditIn: Bool {
         canFlattenPhoto && !editInRefused
     }
 
-    /// Checked applications that are installed. Setup Edit In keeps the rest of the list.
+    /// Checked applications that are installed. Setup Edit Copy In keeps the rest of the list.
     var editInApps: [EditInApp] {
         EditInRoster.menu(roster: editInRoster) { bundleID in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
@@ -4085,7 +4159,7 @@ final class EditorModel {
         openingForEditIn = false
     }
 
-    /// Folder view moves to the photograph Edit In is handing off.
+    /// Folder view moves to the photograph Edit Copy In is copying.
     private func revealEditedPhoto(catalog: CatalogEditTarget?) {
         if catalog != nil {
             UserDefaults.standard.set(false, forKey: "ZImager.serverShowsFolder")
@@ -4094,7 +4168,7 @@ final class EditorModel {
         }
     }
 
-    /// Runs the pending application when this open is the one Edit In asked for.
+    /// Runs the pending application when this open is the one Edit Copy In asked for.
     private func continuePendingEditIn(afterOpen generation: Int) {
         guard let pending = pendingEditIn,
               pending.generation == generation,
@@ -4122,7 +4196,8 @@ final class EditorModel {
         openingForEditIn = false
     }
 
-    /// Writes the picture on screen to a TIFF and opens that copy. The original file stays.
+    /// Writes the picture on screen to a TIFF beside the original and opens that copy.
+    /// The original file and its library master stay, so the two photographs can be compared.
     func editIn(_ app: EditInApp) {
         guard canEditIn, let source = sourceFileURL else { return }
         if editInRefused {
@@ -4141,7 +4216,6 @@ final class EditorModel {
         let depth = app.bitDepth
         let heading = "Preparing \(app.name)"
         let watched = session.place.watched
-        let libraryPlace = session.place.isLibrary
         let bundleID = app.bundleID
         let appName = app.name
         cancelEditInWatch()
@@ -4151,9 +4225,9 @@ final class EditorModel {
         editInMeter = true
         touchupMeter = TouchupMeter(title: heading, done: 0, total: 0, fraction: nil)
         Task {
-            let outcome: Result<EditInStamp, Error> = await Task.detached {
+            let outcome: Result<(EditInStamp, Data), Error> = await Task.detached {
                 do {
-                    _ = try FlattenWriter.produce(
+                    let product = try FlattenWriter.produce(
                         pixels: pixels,
                         depthFrom: source,
                         state: state,
@@ -4178,7 +4252,7 @@ final class EditorModel {
                     guard let stamp = EditInStamp.read(watched) else {
                         throw EditInError.cannotRead(watched.lastPathComponent)
                     }
-                    return .success(stamp)
+                    return .success((stamp, product.previewJPEG))
                 } catch {
                     return .failure(error)
                 }
@@ -4190,15 +4264,9 @@ final class EditorModel {
             switch outcome {
             case .failure(let error):
                 self.presentAlert(error.localizedDescription)
-            case .success(let stamp):
-                if bundleID == EditInReturn.zchatBundleID {
-                    self.previewBanner = "Opened in ZChat. The saved picture will be placed beside this photo."
-                } else {
-                    self.previewBanner = "Opened in \(appName)."
-                }
-                if !libraryPlace {
-                    self.reloadFolderListing()
-                }
+            case .success(let (stamp, preview)):
+                self.previewBanner = "Opened a copy in \(appName). The original stays beside it."
+                self.publishEditedCopy(session, previewJPEG: preview)
                 self.openEditInFile(watched, bundleID: bundleID, name: appName)
                 if bundleID == EditInReturn.zchatBundleID {
                     self.watchZChatReturn(session, generation: generation, openGeneration: openGen)
@@ -4223,7 +4291,7 @@ final class EditorModel {
         EditInRoster.store(editInRoster)
     }
 
-    /// Adds an application to the Edit In list. It does not open the photograph.
+    /// Adds an application to the Edit Copy In list. It does not open the photograph.
     func addEditInApp() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
@@ -4231,7 +4299,7 @@ final class EditorModel {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.message = "Choose an application to add to Edit In."
+        panel.message = "Choose an application to add to Edit Copy In."
         panel.prompt = "Add"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let id = Bundle(url: url)?.bundleIdentifier, EditInRoster.isBundleID(id) else {
@@ -4263,30 +4331,15 @@ final class EditorModel {
         cancelEditInWatch()
         let generation = editInGeneration
         let openGen = openGeneration
-        if session.place.isLibrary {
-            editInBusy = true
-            Task {
-                let stored = await self.adoptLibraryEdit(
-                    session,
-                    file: picked,
-                    generation: generation,
-                    openGeneration: openGen,
-                    banner: "Saved \(picked.lastPathComponent)."
-                )
-                if !stored, self.editInGeneration == generation {
-                    self.editInBusy = false
-                }
-            }
-            return
-        }
         let sibling = session.place.watched
         let name = sibling.lastPathComponent
         editInBusy = true
         Task {
-            let outcome: Result<Void, Error> = await Task.detached {
+            let outcome: Result<Data, Error> = await Task.detached {
                 do {
                     try EditInFile.storeDisk(imported: picked, sibling: sibling)
-                    return .success(())
+                    let preview = (try? EditInFile.previews(of: sibling).previewJPEG) ?? Data()
+                    return .success(preview)
                 } catch {
                     return .failure(error)
                 }
@@ -4296,9 +4349,9 @@ final class EditorModel {
             switch outcome {
             case .failure(let error):
                 self.presentAlert(error.localizedDescription)
-            case .success:
-                self.previewBanner = "Saved \(name)."
-                self.reloadFolderListing()
+            case .success(let preview):
+                self.previewBanner = "Saved \(name). The original stays beside it."
+                self.publishEditedCopy(session, previewJPEG: preview)
             }
         }
     }
@@ -4324,61 +4377,36 @@ final class EditorModel {
     private struct EditInSession {
         var appName: String
         var place: EditInPlace
-        var catalog: CatalogEditTarget?
-        var digest: String?
-        var byteCount: Int?
-        var uti: String
-        var sourceKey: String
-        var file: URL
-        var zimg: URL?
-        var helper: HelperClient?
+        /// Photos-relative folder of a library photograph. Nil for a disk photograph.
+        var catalogFolder: String?
     }
 
-    /// Library photographs go to `.zimage/edits`. Disk photographs go beside the original.
+    /// The copy is `{stem} edited.tiff` beside the original, for a disk photograph and a library photograph.
     private func makeEditInSession(appName: String, source: URL) -> EditInSession? {
-        let place: EditInPlace
-        var catalog: CatalogEditTarget?
-        var digest = sourceDigest
-        var count = sourceByteCount
-        var zimg: URL?
-        if let uid = catalogAssetUID, !uid.isEmpty {
-            guard let folder = makeLibraryEditsFolder() else {
-                presentAlert("Edit In could not prepare the library edits folder.")
-                return nil
-            }
-            let prepared = prepareLibraryFlatten()
-            guard prepared.ready,
-                  let readyUID = catalogAssetUID, !readyUID.isEmpty,
-                  let readyDigest = sourceDigest,
-                  let readyCount = sourceByteCount,
-                  let made = EditInPlace.make(source: source, editsFolder: folder, uid: readyUID) else {
-                presentAlert("This photograph has no library record yet.")
-                return nil
-            }
-            place = made
-            digest = readyDigest
-            count = readyCount
-            catalog = CatalogEditTarget(uid: readyUID, relativePath: catalogRelPath ?? "")
-            zimg = folder.appendingPathComponent(readyUID + ".zimg")
-        } else {
-            guard let made = EditInPlace.make(source: source, editsFolder: nil, uid: nil) else {
-                presentAlert("Edit In could not name the TIFF beside this photograph.")
-                return nil
-            }
-            place = made
+        guard let place = EditInPlace.make(source: source) else {
+            presentAlert("Edit Copy In could not name the TIFF beside this photograph.")
+            return nil
         }
-        return EditInSession(
-            appName: appName,
-            place: place,
-            catalog: catalog,
-            digest: digest,
-            byteCount: count,
-            uti: sourceUTI ?? "public.data",
-            sourceKey: sourceKey(source),
-            file: source,
-            zimg: zimg,
-            helper: editorHelper ?? EditorHelper.client()
-        )
+        var catalogFolder: String?
+        if let uid = catalogAssetUID, !uid.isEmpty, let relative = catalogRelPath, !relative.isEmpty {
+            let parent = (relative as NSString).deletingLastPathComponent
+            if !parent.isEmpty, parent != "." {
+                catalogFolder = parent
+            }
+        }
+        return EditInSession(appName: appName, place: place, catalogFolder: catalogFolder)
+    }
+
+    /// Lists the copy beside the original. A library photograph is cataloged in that folder. A disk photograph is reloaded.
+    private func publishEditedCopy(_ session: EditInSession, previewJPEG: Data) {
+        let sibling = session.place.sibling
+        if let folder = session.catalogFolder {
+            onFlattenedDuplicate?(folder, sibling.lastPathComponent, previewJPEG)
+        } else {
+            FolderPreviewCache.forgetJPEG(for: sibling)
+            previewJPEGByPath.removeValue(forKey: FolderEntry.cacheKey(for: sibling))
+            reloadFolderListing()
+        }
     }
 
     /// The existing flattened TIFF when this photograph has one. Otherwise the original file.
@@ -4407,7 +4435,7 @@ final class EditorModel {
         NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
     }
 
-    /// Copies each picture ZChat saves from the handed-off file. The original photograph stays.
+    /// Copies each picture ZChat saves onto the copy beside the original. The original photograph stays.
     private func watchZChatReturn(_ session: EditInSession, generation: Int, openGeneration openGen: Int) {
         if let editInReturnObserver {
             DistributedNotificationCenter.default().removeObserver(editInReturnObserver)
@@ -4442,29 +4470,21 @@ final class EditorModel {
         }
     }
 
-    /// A library save replaces the flattened master. A disk save replaces the sibling TIFF.
+    /// Puts the saved picture onto the copy beside the original. The original photograph stays.
     private func adoptReturnedFile(
         _ session: EditInSession,
         file: URL,
         generation: Int,
         openGeneration openGen: Int
     ) async -> Bool {
-        if session.place.isLibrary {
-            return await adoptLibraryEdit(
-                session,
-                file: file,
-                generation: generation,
-                openGeneration: openGen,
-                banner: "Saved in \(session.appName)."
-            )
-        }
         let sibling = session.place.watched
         let name = sibling.lastPathComponent
         editInBusy = true
-        let outcome: Result<Void, Error> = await Task.detached {
+        let outcome: Result<Data, Error> = await Task.detached {
             do {
                 try EditInFile.storeDisk(imported: file, sibling: sibling)
-                return .success(())
+                let preview = (try? EditInFile.previews(of: sibling).previewJPEG) ?? Data()
+                return .success(preview)
             } catch {
                 return .failure(error)
             }
@@ -4475,11 +4495,9 @@ final class EditorModel {
         case .failure(let error):
             self.previewBanner = error.localizedDescription
             return false
-        case .success:
-            FolderPreviewCache.forgetJPEG(for: sibling)
-            self.previewJPEGByPath.removeValue(forKey: FolderEntry.cacheKey(for: sibling))
-            self.previewBanner = "Saved \(name)."
-            self.reloadFolderListing()
+        case .success(let preview):
+            self.previewBanner = "Saved \(name). The original stays beside it."
+            self.publishEditedCopy(session, previewJPEG: preview)
             return true
         }
     }
@@ -4504,97 +4522,22 @@ final class EditorModel {
         }
     }
 
-    /// A library save replaces the flattened master. A disk save is the sibling itself.
+    /// The other application saved the copy itself. The original photograph stays.
     private func adoptWatchedEdit(_ session: EditInSession, generation: Int, openGeneration openGen: Int) async -> Bool {
-        if session.place.isLibrary {
-            return await adoptLibraryEdit(
-                session,
-                file: session.place.watched,
-                generation: generation,
-                openGeneration: openGen,
-                banner: "Saved in \(session.appName)."
-            )
-        }
-        guard EditInFile.isImage(session.place.watched) else {
+        let sibling = session.place.watched
+        guard EditInFile.isImage(sibling) else {
             if self.openGeneration == openGen {
                 self.previewBanner = EditInError.stillWriting.localizedDescription
             }
             return false
         }
-        if self.openGeneration == openGen {
-            self.previewBanner = "Saved \(session.place.watched.lastPathComponent)."
-        }
-        reloadFolderListing()
-        return true
-    }
-
-    /// Copies a TIFF onto `.zflat`. Another still is written as an LZW TIFF first. The edit list is cleared.
-    private func adoptLibraryEdit(
-        _ session: EditInSession,
-        file: URL,
-        generation: Int,
-        openGeneration openGen: Int,
-        banner: String
-    ) async -> Bool {
-        guard let catalog = session.catalog,
-              let digest = session.digest,
-              let count = session.byteCount,
-              let zimg = session.zimg,
-              case .library(_, let master) = session.place else { return false }
-        let key = session.sourceKey
-        invalidateEditSaves(for: key)
-        let uti = session.uti
-        let sourceFile = session.file
-        let helper = session.helper
-        editInBusy = true
-        let outcome: Result<FlattenWriter.Product, Error> = await Task.detached {
-            do {
-                let product = try EditInFile.libraryMaster(handoff: file, master: master)
-                let document = try SaveEdits.catalogBytes(
-                    log: HistoryLog(),
-                    blake3: digest,
-                    byteSize: count,
-                    uti: uti,
-                    assetUID: catalog.uid,
-                    relativePathHint: catalog.relativePath,
-                    previewJPEG: product.previewJPEG
-                )
-                let zjpg = master.deletingLastPathComponent().appendingPathComponent(catalog.uid + ".zjpg")
-                try product.workingJPEG.write(to: zjpg, options: .atomic)
-                try document.write(to: zimg, options: .atomic)
-                return .success(product)
-            } catch {
-                return .failure(error)
-            }
+        let preview: Data = await Task.detached {
+            (try? EditInFile.previews(of: sibling).previewJPEG) ?? Data()
         }.value
-        let current = self.editInGeneration == generation
-        if current {
-            self.editInBusy = false
-        }
-        switch outcome {
-        case .failure(let error):
-            if self.openGeneration == openGen {
-                self.previewBanner = error.localizedDescription
-            }
-            return false
-        case .success(let product):
-            self.finishFlatten(
-                product,
-                catalog: catalog,
-                digest: digest,
-                count: count,
-                uti: uti,
-                sourceKey: key,
-                openGeneration: openGen,
-                zimg: zimg,
-                file: sourceFile,
-                helper: helper
-            )
-            if self.openGeneration == openGen {
-                self.previewBanner = banner
-            }
-            return true
-        }
+        guard self.editInGeneration == generation, self.openGeneration == openGen else { return false }
+        self.previewBanner = "Saved \(sibling.lastPathComponent). The original stays beside it."
+        self.publishEditedCopy(session, previewJPEG: preview)
+        return true
     }
 
     /// Returns the open photograph to the start. Each edit stays on the redo stack.

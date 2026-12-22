@@ -805,7 +805,13 @@ final class HelperClient {
     /// `under` limits the page to paths that contain that folder. The running helper treats `q` as a path search.
     /// One call returns at most 200 rows. `cursor` asks for the next page.
     /// `name` is honored only by a helper that knows it. Callers still match the file name themselves.
-    func assets(media: String?, under folder: String? = nil, name: String? = nil, cursor: String? = nil) async throws -> LibraryPage {
+    func assets(
+        media: String?,
+        under folder: String? = nil,
+        name: String? = nil,
+        cursor: String? = nil,
+        timeout: TimeInterval = 10
+    ) async throws -> LibraryPage {
         var items: [URLQueryItem] = []
         if let media {
             items.append(URLQueryItem(name: "media", value: media))
@@ -823,7 +829,7 @@ final class HelperClient {
         var parts = URLComponents()
         parts.queryItems = items
         let query = parts.percentEncodedQuery ?? ""
-        return try await page(path: "/v1/assets?\(query)")
+        return try await page(path: "/v1/assets?\(query)", timeout: timeout)
     }
 
     func assets(matching text: String) async throws -> LibraryPage {
@@ -1333,8 +1339,8 @@ final class HelperClient {
         try await putJSON(path: "/v1/assets/\(uid)/detail", body: body)
     }
 
-    private func page(path: String) async throws -> LibraryPage {
-        let response = try await perform(path: path, method: "GET", body: nil, authorize: true)
+    private func page(path: String, timeout: TimeInterval = 10) async throws -> LibraryPage {
+        let response = try await perform(path: path, method: "GET", body: nil, authorize: true, timeout: timeout)
         guard response.status == 200 else {
             if response.status == 401 { throw HelperError.unauthorized }
             throw URLError(.badServerResponse)

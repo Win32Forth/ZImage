@@ -622,10 +622,23 @@ nonisolated enum FolderPreviewCache {
         }
     }
 
+    /// A JPEG already on disk for this source. Nil when the next pass still has to read the file.
+    struct StoredPreview: Sendable {
+        var key: String
+        var jpeg: URL
+        var edited: Data?
+    }
+
+    /// The cached JPEG for this source, when one is already stored. The file is not rewritten.
+    static func existingJPEG(for source: URL) -> URL? {
+        let destination = directory.appendingPathComponent(fileName(for: source), isDirectory: false)
+        guard FileManager.default.fileExists(atPath: destination.path) else { return nil }
+        return destination
+    }
+
     /// True when this source already has a folder JPEG. The file is not rewritten.
     static func hasJPEG(for source: URL) -> Bool {
-        let destination = directory.appendingPathComponent(fileName(for: source), isDirectory: false)
-        return FileManager.default.fileExists(atPath: destination.path)
+        existingJPEG(for: source) != nil
     }
 
     /// Stable per source path. The preview size is not part of the name.
@@ -1028,15 +1041,12 @@ struct FolderBrowser: View {
             .padding(.vertical, 8)
             .background(ChromePalette.panel)
 
-            if let progress = model.folderPreviewProgress {
-                Text(progress)
-                    .font(.system(size: 13))
-                    .foregroundStyle(ChromePalette.ink)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .accessibilityIdentifier("Folder preview progress")
+            if let meter = model.folderPreviewMeter {
+                TouchupProgressBar(
+                    meter: meter,
+                    identifier: "Folder preview progress",
+                    caption: model.folderPreviewProgress
+                )
             }
 
             if let folderMessage = model.folderMessage {
@@ -1196,7 +1206,7 @@ struct FolderBrowser: View {
                 }
             }
             if !entry.isVideo, !entry.isDirectory {
-                Menu("Edit In") {
+                Menu("Edit Copy In") {
                     EditInMenuButtons(
                         model: model,
                         appsEnabled: true,
@@ -1207,8 +1217,8 @@ struct FolderBrowser: View {
                         }
                     )
                 }
-                .accessibilityIdentifier("Edit In")
-                .help("Setup chooses the applications. This photograph is opened, then written to a TIFF. The original stays.")
+                .accessibilityIdentifier("Edit Copy In")
+                .help("Setup chooses the applications. A copy is written beside this photograph and opened. The original stays.")
             }
             if !entry.isDirectory, !model.showsDiskMergePreview {
                 Button(LibraryItemMenu.rename) {
