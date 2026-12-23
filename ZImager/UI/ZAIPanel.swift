@@ -7,6 +7,7 @@
 //  the one that is open.
 //
 
+import AppKit
 import SwiftUI
 
 struct ZAIPanel: View {
@@ -56,6 +57,10 @@ struct ZAIPanel: View {
         }
         .onAppear {
             session.keepResolutionValid()
+            session.refreshBalance()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            session.refreshBalance()
         }
     }
 
@@ -71,6 +76,23 @@ struct ZAIPanel: View {
             Text("Grok")
                 .font(.headline)
                 .accessibilityIdentifier("ZAI Grok")
+            Text(session.balanceText)
+                .font(.body)
+                .lineLimit(1)
+                .accessibilityIdentifier("ZAI balance")
+                .help(session.balanceHelp)
+            if session.balanceText == "—" || session.balanceText == "No key" {
+                Text(session.balanceHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .accessibilityIdentifier("ZAI balance reason")
+            }
+            Button("Add credits") {
+                NSWorkspace.shared.open(ZAIBalance.consoleURL)
+            }
+            .accessibilityIdentifier("ZAI add credits")
+            .help("Opens https://console.x.ai so you can add API credits. Log in and select the team named for you before you buy credits.")
             Spacer(minLength: 8)
             Button {
                 session.refreshKeyStatus()
@@ -80,7 +102,7 @@ struct ZAIPanel: View {
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("ZAI settings")
-            .help("Grok API key and picture server.")
+            .help("Grok API key, management key, and picture server. The management key is what shows the API credit balance.")
             Button {
                 close()
             } label: {
@@ -162,8 +184,18 @@ struct ZAIPanel: View {
 
     private var prompt: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Prompt")
-                .font(.headline)
+            HStack(spacing: 8) {
+                Text("Prompt")
+                    .font(.headline)
+                ZAIPromptPullDown(
+                    prompts: session.savedPrompts,
+                    choose: { text in
+                        session.useSavedPrompt(text)
+                        DispatchQueue.main.async { promptFocused = true }
+                    },
+                    remove: { session.removeSavedPrompt($0) }
+                )
+            }
             TextEditor(text: $session.prompt)
                 .font(.body)
                 .scrollContentBackground(.hidden)
@@ -246,6 +278,30 @@ private struct ZAISettingsSheet: View {
             Text("This key is only for ZAI. It is stored in the Keychain and is not written into the list of operations. ZChat keeps its own key. A chat subscription does not pay for this. The call uses API credits.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("Grok management key")
+                .font(.subheadline)
+            SecureField("Management key", text: $session.billingKeyDraft)
+                .accessibilityIdentifier("ZAI management key")
+            HStack {
+                Button("Save Management Key") { session.saveBillingKey() }
+                    .disabled(session.billingKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("ZAI save management key")
+                Button("Clear Management Key") { session.clearBillingKey() }
+                    .accessibilityIdentifier("ZAI clear management key")
+            }
+            Text(session.billingKeyStatus)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("The amount beside Grok is the API credit balance for the team that owns the picture key. A chat subscription is a different balance. Create the management key on that team:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("1. Open https://console.x.ai and log in.\n2. Select the team named for you, the team that owns the API key.\n3. Click Management Keys, then Create management key.\n4. Set Billing to Read only. Leave every other group at No access. If Allowed IP Address shows 127.0.0.1/32, delete it and leave the field empty.\n5. Give the key a name and click Save.\n6. Copy the key. It is shown once. Keep a copy with the name you gave it.\n7. Paste it here and click Save Management Key.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("The balance then appears beside Grok. This key is stored in the Keychain and is not shown again. Apply still uses the picture key above.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text("Grok picture server")
                 .font(.subheadline)
             TextField("Server", text: $session.server)
@@ -263,5 +319,161 @@ private struct ZAISettingsSheet: View {
         .padding(16)
         .frame(width: 460)
         .onAppear { session.refreshKeyStatus() }
+    }
+}
+
+/// Pull-down beside the Prompt label. A SwiftUI menu is one button per row, so the
+/// trash can is its own hit target inside each menu item.
+struct ZAIPromptPullDown: NSViewRepresentable {
+    var prompts: [String]
+    var choose: (String) -> Void
+    var remove: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> ZAISavedPromptButton {
+        let button = ZAISavedPromptButton()
+        button.title = "Saved"
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        button.bezelStyle = .rounded
+        button.setButtonType(.momentaryPushIn)
+        button.imagePosition = .imageTrailing
+        button.imageScaling = .scaleProportionallyDown
+        if let chevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil) {
+            button.image = chevron
+        }
+        button.setAccessibilityIdentifier("ZAI saved prompts")
+        button.toolTip = "Puts a saved prompt into the box. The trash can removes it from the list."
+        let coordinator = context.coordinator
+        button.makeMenu = { [weak coordinator] in coordinator?.menu() ?? NSMenu() }
+        return button
+    }
+
+    func updateNSView(_ button: ZAISavedPromptButton, context: Context) {
+        context.coordinator.prompts = prompts
+        context.coordinator.choose = choose
+        context.coordinator.remove = remove
+        button.isEnabled = !prompts.isEmpty
+    }
+
+    final class Coordinator {
+        var prompts: [String] = []
+        var choose: (String) -> Void = { _ in }
+        var remove: (String) -> Void = { _ in }
+
+        func menu() -> NSMenu {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for prompt in prompts {
+                let item = NSMenuItem()
+                item.view = ZAIPromptMenuRow(
+                    prompt: prompt,
+                    onChoose: { [weak self] in self?.choose(prompt) },
+                    onRemove: { [weak self] in self?.remove(prompt) }
+                )
+                menu.addItem(item)
+            }
+            return menu
+        }
+    }
+}
+
+final class ZAISavedPromptButton: NSButton {
+    var makeMenu: () -> NSMenu = { NSMenu() }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let built = makeMenu()
+        guard built.numberOfItems > 0 else { return }
+        // NSView.menu is the right-click menu. A left click has to open this one.
+        // The panel sits at the bottom, so align the last row with the button and open upward.
+        menu = built
+        isHighlighted = true
+        built.popUp(positioning: built.items.last, at: NSPoint(x: 0, y: bounds.maxY), in: self)
+        isHighlighted = false
+    }
+}
+
+/// One saved prompt. The text fills the box. The trash can only removes that row.
+final class ZAIPromptMenuRow: NSView {
+    static let rowWidth: CGFloat = 460
+    private let trash = NSImageView()
+    var onChoose: () -> Void
+    var onRemove: () -> Void
+
+    init(prompt: String, onChoose: @escaping () -> Void, onRemove: @escaping () -> Void) {
+        self.onChoose = onChoose
+        self.onRemove = onRemove
+        let textWidth = Self.rowWidth - 46
+        let font = NSFont.menuFont(ofSize: 0)
+        let measured = (prompt as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: 72),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        let textHeight = min(max(ceil(measured.height), 16), 68)
+        let height = textHeight + 10
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.rowWidth, height: height))
+        let label = NSTextField(wrappingLabelWithString: prompt)
+        // wrappingLabelWithString uses Auto Layout and would draw nothing without constraints.
+        label.translatesAutoresizingMaskIntoConstraints = true
+        label.font = font
+        label.textColor = .labelColor
+        label.maximumNumberOfLines = 4
+        label.lineBreakMode = .byWordWrapping
+        label.cell?.truncatesLastVisibleLine = true
+        label.preferredMaxLayoutWidth = textWidth
+        label.frame = NSRect(x: 10, y: 5, width: textWidth, height: textHeight)
+        let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        trash.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Remove \(prompt)")?
+            .withSymbolConfiguration(symbol)
+        trash.imageScaling = .scaleProportionallyDown
+        trash.contentTintColor = .secondaryLabelColor
+        trash.frame = NSRect(x: Self.rowWidth - 26, y: (height - 16) / 2, width: 16, height: 16)
+        trash.toolTip = "Removes this prompt from the list."
+        trash.setAccessibilityLabel("Remove \(prompt)")
+        addSubview(label)
+        addSubview(trash)
+        toolTip = prompt
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(prompt)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { frame.size }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let local = superview?.convert(point, to: self) else { return nil }
+        return bounds.contains(local) ? self : nil
+    }
+
+    override func viewWillDraw() {
+        let highlighted = enclosingMenuItem?.isHighlighted == true
+        (subviews.first as? NSTextField)?.textColor = highlighted ? .selectedMenuItemTextColor : .labelColor
+        trash.contentTintColor = highlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
+        super.viewWillDraw()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if enclosingMenuItem?.isHighlighted == true {
+            NSColor.selectedContentBackgroundColor.setFill()
+            bounds.fill()
+        }
+        super.draw(dirtyRect)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        let removing = trash.frame.insetBy(dx: -6, dy: -8).contains(local)
+        if removing {
+            onRemove()
+        } else {
+            onChoose()
+        }
+        enclosingMenuItem?.menu?.cancelTracking()
     }
 }

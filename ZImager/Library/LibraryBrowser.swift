@@ -3244,8 +3244,25 @@ final class LibraryBrowser {
             let name = filename(for: asset)
             notice = RemovalCopy.progress(index: index + 1, total: total, name: name)
             await Task.yield()
+            var copying = false
             do {
-                let reply = try await client.removeFromLibrary(uid: asset.uid)
+                let catalogUID: String
+                if let relative = FolderRemoval.relativePath(uid: asset.uid) {
+                    guard let found = try await client.asset(atRelativePath: relative, media: FolderRemoval.media(uid: asset.uid)),
+                          MirrorCopy.safeUID(found.uid) else {
+                        stayed += 1
+                        if stayReason == nil {
+                            stayName = name
+                            stayReason = .missing
+                        }
+                        continue
+                    }
+                    catalogUID = found.uid
+                } else {
+                    catalogUID = asset.uid
+                }
+                copying = true
+                let reply = try await client.removeFromLibrary(uid: catalogUID)
                 if let token = reply.error {
                     stayed += 1
                     if stayReason == nil {
@@ -3288,7 +3305,7 @@ final class LibraryBrowser {
                 stayed += 1
                 if stayReason == nil {
                     stayName = name
-                    stayReason = RemovalCopy.reason(from: error, copying: true)
+                    stayReason = RemovalCopy.reason(from: error, copying: copying)
                 }
             }
         }

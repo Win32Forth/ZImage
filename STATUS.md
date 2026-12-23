@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-22 — ZImager 2.1.1 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.1.1-macOS.dmg` and GitHub release v2.1.1.
+- Notes: The disk image is `Releases/ZImager-2.1.1-macOS.dmg`, sha256 `5166dff9ce5e15fad0bd5ef876e827ce960a9208a34c939cfe28d86936da6075`, 31005377 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.1.1-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `aa6af7c1-7825-4333-bd7c-a3a1e8c1d3e4` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `584572b2-6c02-4501-83e8-56a93b8420e3` Accepted. Marketing version 2.1.1 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. The About box says December 22, 2026. ZAI is on the Touchup panel, to the right of Red Eye. Left and right arrows move the cursor while the ZAI prompt is being edited. Saved prompts stay across New Session. The amount beside Grok is the API credit balance. Remove from Library on a folder photo uses that photo's catalog id. The 2.1.0, 2.0.0, and 1.9.6 images stay in the repository.
+
 ## 2026-12-22 — ZImager 2.1.0 disk image
 
 - Status: done

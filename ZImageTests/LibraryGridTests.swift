@@ -1674,11 +1674,93 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.notice, "That folder keeps its name.")
         XCTAssertEqual(browser.folderTreeRevision, 0)
     }
+
+    func testRemoveFromAFolderUsesTheCatalogId() async throws {
+        let harness = try removalHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        let relative = "Photos/1999-03-24/fireplace-448-2.png"
+        let page = Data(#"{"rows":[{"uid":"cataloguid1","relPath":"Photos/1999-03-24/fireplace-448-2.png"}],"nextCursor":""}"#.utf8)
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: page)))
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"uid":"cataloguid1"}"#.utf8))))
+        await harness.browser.removeFromLibrary([
+            LibraryAsset(uid: "folder-still:" + relative, relPath: nil),
+        ])
+        XCTAssertEqual(harness.fake.paths, ["/v1/assets", "/v1/assets/cataloguid1/to-removed"])
+        XCTAssertFalse(harness.fake.urls.contains { $0.absoluteString.contains("folder-still") })
+        let lookup = try XCTUnwrap(harness.fake.urls.first)
+        XCTAssertEqual(queryValue("media", lookup), "photo")
+        XCTAssertEqual(queryValue("q", lookup), "Photos/1999-03-24/")
+        XCTAssertEqual(queryValue("name", lookup), "fireplace-448-2.png")
+        XCTAssertEqual(harness.browser.notice, "Moved to Photos/_Removed.")
+    }
+
+    func testRemoveFromAFolderSaysWhenTheCatalogHasNoRow() async throws {
+        let harness = try removalHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"rows":[],"nextCursor":""}"#.utf8))))
+        let relative = "Photos/1999-03-24/fireplace-448-2.png"
+        await harness.browser.removeFromLibrary([
+            LibraryAsset(uid: "folder-still:" + relative, relPath: nil),
+        ])
+        XCTAssertEqual(harness.fake.paths, ["/v1/assets"])
+        XCTAssertEqual(
+            harness.browser.notice,
+            "folder-still:\(relative) stayed. It is not in the catalog."
+        )
+    }
+
+    func testRemovePostsACatalogIdWithoutAPathLookup() async throws {
+        let harness = try removalHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"uid":"cataloguid1"}"#.utf8))))
+        await harness.browser.removeFromLibrary([
+            LibraryAsset(uid: "cataloguid1", relPath: nil),
+        ])
+        XCTAssertEqual(harness.fake.paths, ["/v1/assets/cataloguid1/to-removed"])
+        XCTAssertEqual(harness.browser.notice, "Moved to Photos/_Removed.")
+    }
+
+    func testRemoveFromAFolderVideoUsesTheVideoCatalogId() async throws {
+        let harness = try removalHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        let page = Data(#"{"rows":[{"uid":"videouid1","relPath":"Photos/1999-03-24/clip.mov"}],"nextCursor":""}"#.utf8)
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: page)))
+        harness.fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"uid":"videouid1"}"#.utf8))))
+        await harness.browser.removeFromLibrary([
+            LibraryAsset(uid: "folder-video:Photos/1999-03-24/clip.mov", relPath: nil),
+        ])
+        XCTAssertEqual(harness.fake.paths, ["/v1/assets", "/v1/assets/videouid1/to-removed"])
+        XCTAssertEqual(queryValue("media", try XCTUnwrap(harness.fake.urls.first)), "video")
+        XCTAssertEqual(harness.browser.notice, "Moved to Photos/_Removed.")
+    }
 }
 
 private struct RenameBody: Decodable {
     var from: String
     var to: String
+}
+
+private struct RemovalHarness {
+    var root: URL
+    var browser: LibraryBrowser
+    var fake: GridFakeListener
+}
+
+@MainActor
+private func removalHarness() throws -> RemovalHarness {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("zimage-folder-remove-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Photos/1999-03-24", isDirectory: true), withIntermediateDirectories: true)
+    let fake = GridFakeListener()
+    let browser = LibraryBrowser(
+        client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+            try await fake.send(request)
+        },
+        libraryRoot: root,
+        openFile: { _, _ in }
+    )
+    browser.displayFolder = "Photos/1999-03-24"
+    return RemovalHarness(root: root, browser: browser, fake: fake)
 }
 
 private struct FolderRenameHarness {

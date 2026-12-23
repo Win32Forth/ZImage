@@ -3510,22 +3510,22 @@ final class EditorModel {
             MainActor.assumeIsolated {
                 zaiOpen = self?.zaiPanelOpen ?? false
             }
-            // The ZAI prompt stays on screen across photos. Left and right still change the photograph.
-            if !zaiOpen, let responder = NSApp.keyWindow?.firstResponder {
-                if responder is NSSlider || responder is NSTextView {
+            // Left and right change the photograph while the ZAI panel is open.
+            // They stay in the prompt, or any other text, while that text is being edited.
+            if let responder = NSApp.keyWindow?.firstResponder {
+                if let text = responder as? NSTextView {
                     if shift { return event }
-                    if let slider = responder as? NSSlider {
-                        MainActor.assumeIsolated { self?.forwardingArrow = true }
-                        slider.keyDown(with: event)
-                        MainActor.assumeIsolated { self?.forwardingArrow = false }
-                        return nil
-                    }
-                    if let text = responder as? NSTextView {
-                        MainActor.assumeIsolated { self?.forwardingArrow = true }
-                        text.keyDown(with: event)
-                        MainActor.assumeIsolated { self?.forwardingArrow = false }
-                        return nil
-                    }
+                    MainActor.assumeIsolated { self?.forwardingArrow = true }
+                    text.keyDown(with: event)
+                    MainActor.assumeIsolated { self?.forwardingArrow = false }
+                    return nil
+                }
+                if !zaiOpen, let slider = responder as? NSSlider {
+                    if shift { return event }
+                    MainActor.assumeIsolated { self?.forwardingArrow = true }
+                    slider.keyDown(with: event)
+                    MainActor.assumeIsolated { self?.forwardingArrow = false }
+                    return nil
                 }
             }
             var nudging = false
@@ -7319,7 +7319,7 @@ struct Chrome: View {
                     inspectorRule
                     InspectorGeometry(model: model, collapsed: $geometryCollapsed)
                     inspectorRule
-                    InspectorTouchup(model: model, collapsed: $touchupCollapsed)
+                    InspectorTouchup(model: model, collapsed: $touchupCollapsed, zaiOpen: $zaiOpen)
                     inspectorRule
                     InspectorVignette(model: model, collapsed: $vignetteCollapsed)
                     inspectorRule
@@ -7542,12 +7542,6 @@ struct Chrome: View {
                 .disabled(model.proxy == nil || model.showsPDFPicker || model.folderRotateBusy)
                 .accessibilityIdentifier("Image print")
                 .help("Prints this photo.")
-            Button("ZAI") { zaiOpen.toggle() }
-                .buttonStyle(LibraryPushButtonStyle())
-                .toolToggleBorder(active: zaiOpen)
-                .disabled(model.proxy == nil || model.showsPDFPicker || model.showsVideo || (!diskMode && browser.isMirror))
-                .accessibilityIdentifier("ZAI")
-                .help("Edits this photo with Grok and saves a new file beside it. A flattened TIFF is sent when this photo has one.")
         }
     }
 

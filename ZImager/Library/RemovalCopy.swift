@@ -11,6 +11,28 @@ enum RemovalStayReason: Equatable, Sendable {
     case refused(String)
 }
 
+/// A folder-grid id is `folder-still:` or `folder-video:` plus the path. It is not a catalog id.
+enum FolderRemoval {
+    static func relativePath(uid: String) -> String? {
+        let prefix: String
+        if uid.hasPrefix("folder-still:") {
+            prefix = "folder-still:"
+        } else if uid.hasPrefix("folder-video:") {
+            prefix = "folder-video:"
+        } else {
+            return nil
+        }
+        let rest = String(uid.dropFirst(prefix.count))
+        guard LibraryFlattenAdmit.target(relativePath: rest) != nil else { return nil }
+        return rest
+    }
+
+    /// Stills are photos. A folder video is looked up as video so a still search does not miss it.
+    static func media(uid: String) -> String {
+        uid.hasPrefix("folder-video:") ? "video" : "photo"
+    }
+}
+
 /// Sentences for Remove from Library. The helper copies the whole file before it answers.
 enum RemovalCopy {
     static func progress(index: Int, total: Int, name: String) -> String {

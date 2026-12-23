@@ -843,12 +843,13 @@ final class HelperClient {
     }
 
     /// The catalog row whose path is exactly `relative`. Older matches on earlier pages are skipped.
-    func asset(atRelativePath relative: String) async throws -> LibraryAsset? {
+    /// `media` is `photo` for a still and `video` for a movie. An empty value is not sent.
+    func asset(atRelativePath relative: String, media: String = "photo") async throws -> LibraryAsset? {
         guard let target = LibraryFlattenAdmit.target(relativePath: relative) else { return nil }
         var cursor: String?
         for _ in 0..<25 {
             let listed = try await assets(
-                media: "photo",
+                media: media.isEmpty ? nil : media,
                 under: target.folder,
                 name: target.fileName,
                 cursor: cursor,

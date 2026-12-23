@@ -2,6 +2,21 @@ import XCTest
 @testable import ZImager
 
 final class RemovalCopyTests: XCTestCase {
+    func testAFolderGridIdIsThePathAndACatalogIdIsNot() {
+        XCTAssertEqual(
+            FolderRemoval.relativePath(uid: "folder-still:Photos/1999-03-24/fireplace-448-2.png"),
+            "Photos/1999-03-24/fireplace-448-2.png"
+        )
+        XCTAssertEqual(
+            FolderRemoval.relativePath(uid: "folder-video:Photos/1999-03-24/clip.mov"),
+            "Photos/1999-03-24/clip.mov"
+        )
+        XCTAssertNil(FolderRemoval.relativePath(uid: "abc123"))
+        XCTAssertNil(FolderRemoval.relativePath(uid: "folder-still:Photos/../secret.png"))
+        XCTAssertEqual(FolderRemoval.media(uid: "folder-still:Photos/1999-03-24/fireplace-448-2.png"), "photo")
+        XCTAssertEqual(FolderRemoval.media(uid: "folder-video:Photos/1999-03-24/clip.mov"), "video")
+    }
+
     func testRemovalSentencesNameTheFileAndTheReason() {
         XCTAssertEqual(
             RemovalCopy.progress(index: 3, total: 12, name: "name.lri"),

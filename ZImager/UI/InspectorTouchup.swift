@@ -4,6 +4,7 @@ import SwiftUI
 struct InspectorTouchup: View {
     @Bindable var model: EditorModel
     @Binding var collapsed: Bool
+    @Binding var zaiOpen: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -27,6 +28,12 @@ struct InspectorTouchup: View {
                     .accessibilityIdentifier("Red Eye")
                     .accessibilityAddTraits(model.canvasTool == .redEye ? .isSelected : [])
                     .help("Click the red in each eye. Click Red Eye again to leave.")
+                Button("ZAI") { zaiOpen.toggle() }
+                    .buttonStyle(LibraryPushButtonStyle())
+                    .toolToggleBorder(active: zaiOpen)
+                    .disabled(model.proxy == nil || model.showsPDFPicker || model.showsVideo)
+                    .accessibilityIdentifier("ZAI")
+                    .help("Edits this photo with Grok and saves a new file beside it. A flattened TIFF is sent when this photo has one.")
             }
             HStack(spacing: 8) {
                 Button("Spot") { model.toggleCanvasTool(.dustSpot) }
