@@ -3,7 +3,7 @@
 //  ZImager
 //
 //  The Grok picture panel under the image. Close hides it and keeps the
-//  list. New Session clears that list. Apply writes a new photo beside
+//  list. New Session clears that list. Submit writes a new photo beside
 //  the one that is open.
 //
 
@@ -31,7 +31,13 @@ struct ZAIPanel: View {
             operations
             HStack(alignment: .bottom, spacing: 8) {
                 prompt
-                applyButton
+                VStack(alignment: .trailing, spacing: 6) {
+                    Button("Add Preset") { session.addPreset() }
+                        .disabled(session.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("ZAI add preset")
+                        .help("Adds the prompt to the preset list. A prompt already in the list is added again.")
+                    applyButton
+                }
             }
             if !session.note.isEmpty {
                 Text(session.note)
@@ -204,7 +210,7 @@ struct ZAIPanel: View {
                 .background(Color(nsColor: .textBackgroundColor))
                 .overlay(alignment: .topLeading) {
                     if session.prompt.isEmpty {
-                        Text("Type a change. Return applies. Shift-Return adds a line.")
+                        Text("Type a change. Return submits. Shift-Return adds a line.")
                             .foregroundStyle(.secondary)
                             .padding(.top, 8)
                             .padding(.leading, 10)
@@ -236,7 +242,7 @@ struct ZAIPanel: View {
                     .keyboardShortcut(".")
                     .accessibilityIdentifier("ZAI stop")
             } else {
-                Button("Apply") { apply() }
+                Button("Submit") { apply() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canSend || session.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("ZAI apply")
@@ -333,7 +339,7 @@ struct ZAIPromptPullDown: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ZAISavedPromptButton {
         let button = ZAISavedPromptButton()
-        button.title = "Saved"
+        button.title = "Add Preset to Prompt"
         button.controlSize = .small
         button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         button.bezelStyle = .rounded
@@ -344,7 +350,7 @@ struct ZAIPromptPullDown: NSViewRepresentable {
             button.image = chevron
         }
         button.setAccessibilityIdentifier("ZAI saved prompts")
-        button.toolTip = "Puts a saved prompt into the box. The trash can removes it from the list."
+        button.toolTip = "Adds a preset to the end of the prompt. The trash can removes it from the list."
         let coordinator = context.coordinator
         button.makeMenu = { [weak coordinator] in coordinator?.menu() ?? NSMenu() }
         return button
@@ -408,11 +414,11 @@ final class ZAIPromptMenuRow: NSView {
         let textWidth = Self.rowWidth - 46
         let font = NSFont.menuFont(ofSize: 0)
         let measured = (prompt as NSString).boundingRect(
-            with: NSSize(width: textWidth, height: 72),
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font]
         )
-        let textHeight = min(max(ceil(measured.height), 16), 68)
+        let textHeight = max(ceil(measured.height), 16)
         let height = textHeight + 10
         super.init(frame: NSRect(x: 0, y: 0, width: Self.rowWidth, height: height))
         let label = NSTextField(wrappingLabelWithString: prompt)
@@ -420,9 +426,9 @@ final class ZAIPromptMenuRow: NSView {
         label.translatesAutoresizingMaskIntoConstraints = true
         label.font = font
         label.textColor = .labelColor
-        label.maximumNumberOfLines = 4
+        label.maximumNumberOfLines = 0
         label.lineBreakMode = .byWordWrapping
-        label.cell?.truncatesLastVisibleLine = true
+        label.cell?.truncatesLastVisibleLine = false
         label.preferredMaxLayoutWidth = textWidth
         label.frame = NSRect(x: 10, y: 5, width: textWidth, height: textHeight)
         let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)

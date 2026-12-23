@@ -119,12 +119,21 @@ nonisolated enum ZAIPromptList {
         defaults.set(prompts, forKey: storageKey)
     }
 
-    /// Adds a prompt the user applied when that text is not already in the list.
+    /// Adds the prompt text, including a copy of one already in the list.
     static func remember(_ text: String, in prompts: inout [String]) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !prompts.contains(trimmed) else { return false }
+        guard !trimmed.isEmpty else { return false }
         prompts.append(trimmed)
         return true
+    }
+
+    /// Puts a preset after the text already in the box, with one space between them.
+    static func append(_ addition: String, to prompt: String) -> String {
+        let next = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.isEmpty else { return prompt }
+        let current = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return next }
+        return current + " " + next
     }
 }
 
@@ -974,16 +983,18 @@ final class ZAISession {
     }
 
     func useSavedPrompt(_ text: String) {
-        prompt = text
+        prompt = ZAIPromptList.append(text, to: prompt)
     }
 
     func removeSavedPrompt(_ text: String) {
-        savedPrompts.removeAll { $0 == text }
+        guard let index = savedPrompts.firstIndex(of: text) else { return }
+        savedPrompts.remove(at: index)
         ZAIPromptList.save(savedPrompts, defaults)
     }
 
-    func rememberPrompt(_ text: String) {
-        guard ZAIPromptList.remember(text, in: &savedPrompts) else { return }
+    /// Stores the text in the prompt box. A second click stores another copy.
+    func addPreset() {
+        guard ZAIPromptList.remember(prompt, in: &savedPrompts) else { return }
         ZAIPromptList.save(savedPrompts, defaults)
     }
 
@@ -1073,7 +1084,6 @@ final class ZAISession {
     ) {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
-        rememberPrompt(text)
         busy = true
         note = context.flattened ? "Sending the flattened TIFF." : "Sending this photo."
         let prefs = preferences

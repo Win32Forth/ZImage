@@ -838,6 +838,16 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(fake.urls.count, 0)
     }
 
+    func testFolderArrowsMoveThroughTheVisibleFolders() {
+        let rows = ["Photos", "Photos/1999", "Photos/1999/1999-03-24", "Photos/2000"]
+        XCTAssertEqual(FolderArrow.neighbor(of: "Photos/1999", in: rows, by: 1), "Photos/1999/1999-03-24")
+        XCTAssertEqual(FolderArrow.neighbor(of: "Photos/1999", in: rows, by: -1), "Photos")
+        XCTAssertNil(FolderArrow.neighbor(of: "Photos", in: rows, by: -1))
+        XCTAssertNil(FolderArrow.neighbor(of: "Photos/2000", in: rows, by: 1))
+        XCTAssertNil(FolderArrow.neighbor(of: "missing", in: rows, by: 1))
+        XCTAssertNil(FolderArrow.neighbor(of: "Photos", in: rows, by: 0))
+    }
+
     func testFolderTreeListsDirectoriesOnly() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-tree-\(UUID().uuidString)", isDirectory: true)
         let photos = root.appendingPathComponent("Photos", isDirectory: true)

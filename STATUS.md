@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-23 — ZImager 2.1.2 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.1.2-macOS.dmg` and GitHub release v2.1.2.
+- Notes: The disk image is `Releases/ZImager-2.1.2-macOS.dmg`, sha256 `bfd6eddcc386c4db1783d8b1d4573bd1df1dd2d397df9382206129d5ed460816`, 31009473 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.1.2-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `5b0e43ee-ba7d-470c-b12b-897fac799d16` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `a30aa598-8808-4041-81c8-0b6d41bb5f5e` Accepted. Marketing version 2.1.2 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.2. The app installs helper 1.9.2. A server whose VERSION file is already 1.9.2 does not need Update Helper. The About box says December 23, 2026. Add Preset to Prompt adds a preset to the end of the prompt. Add Preset stores the prompt immediately, including a duplicate. Submit does not store it. The trash can removes one copy. Each preset is shown in full. Up and down move through the visible folders while a folder listing is open. The 2.1.0, 2.0.0, and 1.9.6 images stay in the repository. The 2.1.1 image is removed.
+
 ## 2026-12-22 — ZImager 2.1.1 disk image
 
 - Status: done

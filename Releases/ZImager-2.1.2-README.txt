@@ -1,0 +1,32 @@
+ZImager 2.1.2
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.1.2 changes
+------------------
+The menu beside Prompt is labeled Add Preset to Prompt. Choosing a
+preset adds it to the end of the prompt, so several presets can be
+used together. Add Preset, to the right of the prompt, stores the
+prompt in that list immediately. A prompt already in the list is
+stored again. The trash can removes one copy. Submit does not add
+the prompt to the list. Each preset is shown in full.
+While a folder listing is open, the up arrow selects the previous
+visible folder and the down arrow selects the next one. A folder
+that is collapsed is skipped. Left and right arrows still move
+between photos. Arrow keys still edit text while the ZAI prompt
+is being edited.
+The helper stays 1.9.2. A server whose VERSION file is already
+1.9.2 can keep that helper.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.

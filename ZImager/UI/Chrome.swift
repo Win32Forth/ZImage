@@ -161,6 +161,12 @@ final class EditorModel {
     /// Left and right arrows while Image is showing. Returns true when the key is consumed.
     @ObservationIgnored
     var imageStep: ((Int) -> Bool)?
+    /// Up and down while a folder listing is showing. Returns true when the key is consumed.
+    @ObservationIgnored
+    var folderStep: ((Int) -> Bool)?
+    /// Moves the open disk folder to the next or previous row in the tree.
+    @ObservationIgnored
+    var stepBrowseFolder: ((Int) -> Bool)?
     /// The file the arrows step from. Set when an open starts, before its decode finishes.
     private var pendingOpenURL: URL?
     /// The file on the canvas, or the file an open has started.
@@ -3533,7 +3539,15 @@ final class EditorModel {
                 nudging = self?.nudgeMergePreview(right: step.right, down: step.down) ?? false
             }
             if nudging { return nil }
-            if shift || step.down != 0 { return event }
+            if step.down != 0 {
+                if shift { return event }
+                var handled = false
+                MainActor.assumeIsolated {
+                    handled = self?.folderStep?(step.down) ?? false
+                }
+                return handled ? nil : event
+            }
+            if shift { return event }
             var handled = false
             MainActor.assumeIsolated {
                 handled = self?.imageStep?(step.right) ?? false
@@ -6667,6 +6681,23 @@ struct Chrome: View {
             FolderPreviewCache.loadStoredCap()
             model.restoreLastFolder()
             browser.librarySection = librarySection ?? "Photos"
+            model.folderStep = { [model, browser] delta in
+                let server = UserDefaults.standard.string(forKey: "ZImager.sourceMode") == "server"
+                if server {
+                    let folder: Bool
+                    if UserDefaults.standard.object(forKey: "ZImager.serverShowsFolder") == nil {
+                        folder = true
+                    } else {
+                        folder = UserDefaults.standard.bool(forKey: "ZImager.serverShowsFolder")
+                    }
+                    guard folder else { return false }
+                    _ = browser.stepVisibleFolder?(delta)
+                    return browser.stepVisibleFolder != nil
+                }
+                guard model.showsFolderGrid else { return false }
+                _ = model.stepBrowseFolder?(delta)
+                return model.stepBrowseFolder != nil
+            }
             model.imageStep = { [model, browser] delta in
                 let server = UserDefaults.standard.string(forKey: "ZImager.sourceMode") == "server"
                 let folder: Bool

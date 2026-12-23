@@ -11,13 +11,19 @@ struct LibraryFolderTree: View {
     @State private var renameName = ""
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(visibleRows, id: \.node.rel) { item in
-                    row(item.node, depth: item.depth)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(visibleRows, id: \.node.rel) { item in
+                        row(item.node, depth: item.depth)
+                            .id(item.node.rel)
+                    }
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
+            .onChange(of: browser.displayFolder) { _, folder in
+                proxy.scrollTo(folder, anchor: .center)
+            }
         }
         .background(ChromePalette.listWash)
         .accessibilityElement(children: .contain)
@@ -34,6 +40,9 @@ struct LibraryFolderTree: View {
         .onChange(of: browser.folderTreeRevision) { _, _ in
             let parents = browser.folderTreeParents
             Task { await reload(parents) }
+        }
+        .onChange(of: visibleRowKey, initial: true) { _, key in
+            installFolderStep(key)
         }
         .alert("Rename Folder", isPresented: renamePresented) {
             TextField("Folder name", text: $renameName)
@@ -57,6 +66,21 @@ struct LibraryFolderTree: View {
             get: { renameRel != nil },
             set: { if !$0 { renameRel = nil } }
         )
+    }
+
+    private func installFolderStep(_ key: String) {
+        let rows = key.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        browser.stepVisibleFolder = { delta in
+            guard let next = FolderArrow.neighbor(of: browser.displayFolder, in: rows, by: delta) else {
+                return false
+            }
+            onSelect(next)
+            return true
+        }
+    }
+
+    private var visibleRowKey: String {
+        visibleRows.map(\.node.rel).joined(separator: "\n")
     }
 
     private var visibleRows: [(node: LibraryFolderNode, depth: Int)] {

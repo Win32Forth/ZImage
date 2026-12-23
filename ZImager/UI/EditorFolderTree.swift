@@ -57,13 +57,20 @@ struct EditorFolderTree: View {
     var body: some View {
         Group {
             if let root = model.browseRoot {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visibleRows(root: root), id: \.node.id) { item in
-                            row(item.node, depth: item.depth)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(visibleRows(root: root), id: \.node.id) { item in
+                                row(item.node, depth: item.depth)
+                                    .id(item.node.id)
+                            }
                         }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
+                    .onChange(of: model.folderURL.map(EditorFolderScan.key)) { _, key in
+                        guard let key else { return }
+                        proxy.scrollTo(key, anchor: .center)
+                    }
                 }
             } else {
                 Text("Open a folder to see its subfolders.")
@@ -94,6 +101,9 @@ struct EditorFolderTree: View {
             let parents = model.folderTreeParents
             Task { await reload(parents) }
         }
+        .onChange(of: visibleRowKey, initial: true) { _, key in
+            installFolderStep(key)
+        }
         .alert("Rename Folder", isPresented: renamePresented) {
             TextField("Folder name", text: $renameName)
             Button("Rename") {
@@ -116,6 +126,28 @@ struct EditorFolderTree: View {
             get: { renameURL != nil },
             set: { if !$0 { renameURL = nil } }
         )
+    }
+
+    private func installFolderStep(_ key: String) {
+        guard let root = model.browseRoot else {
+            model.stepBrowseFolder = nil
+            return
+        }
+        let nodes = visibleRows(root: root)
+        let listed = key.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        model.stepBrowseFolder = { delta in
+            guard let open = model.folderURL else { return false }
+            let current = EditorFolderScan.key(open)
+            guard let next = FolderArrow.neighbor(of: current, in: listed, by: delta) else { return false }
+            guard let node = nodes.first(where: { $0.node.id == next }) else { return false }
+            model.selectBrowseFolder(node.node.url)
+            return true
+        }
+    }
+
+    private var visibleRowKey: String {
+        guard let root = model.browseRoot else { return "" }
+        return visibleRows(root: root).map(\.node.id).joined(separator: "\n")
     }
 
     private func visibleRows(root: URL) -> [(node: EditorFolderNode, depth: Int)] {

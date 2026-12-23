@@ -154,7 +154,8 @@ final class ZAITests: XCTestCase {
             ]
         )
         var prompts = ZAIPromptList.load(defaults)
-        XCTAssertFalse(ZAIPromptList.remember(ZAIPromptList.starters[0], in: &prompts))
+        XCTAssertTrue(ZAIPromptList.remember(ZAIPromptList.starters[0], in: &prompts))
+        XCTAssertEqual(prompts.filter { $0 == ZAIPromptList.starters[0] }.count, 2)
         XCTAssertFalse(ZAIPromptList.remember("   ", in: &prompts))
         XCTAssertTrue(ZAIPromptList.remember("  Make the sky clearer.  ", in: &prompts))
         XCTAssertEqual(prompts.last, "Make the sky clearer.")
@@ -165,6 +166,34 @@ final class ZAITests: XCTestCase {
         XCTAssertTrue(reloaded.contains("Make the sky clearer."))
         ZAIPromptList.save([], defaults)
         XCTAssertEqual(ZAIPromptList.load(defaults), [])
+        XCTAssertEqual(ZAIPromptList.append("  Second. ", to: "First."), "First. Second.")
+        XCTAssertEqual(ZAIPromptList.append("Second.", to: "  "), "Second.")
+        XCTAssertEqual(ZAIPromptList.append("   ", to: "First."), "First.")
+    }
+
+    @MainActor
+    func testAddPresetStoresThePromptIncludingADuplicate() {
+        let suite = "zai-append-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = ZAISession(defaults: defaults)
+        session.prompt = ""
+        session.useSavedPrompt(ZAIPromptList.starters[0])
+        session.useSavedPrompt("Do not change any facial features.")
+        XCTAssertEqual(
+            session.prompt,
+            "Correct color and contrast. Do not change any facial features."
+        )
+        let before = session.savedPrompts.count
+        session.prompt = "   "
+        session.addPreset()
+        XCTAssertEqual(session.savedPrompts.count, before)
+        session.prompt = "Leave the faces alone."
+        session.addPreset()
+        session.addPreset()
+        XCTAssertEqual(session.savedPrompts.filter { $0 == "Leave the faces alone." }.count, 2)
+        session.removeSavedPrompt("Leave the faces alone.")
+        XCTAssertEqual(session.savedPrompts.filter { $0 == "Leave the faces alone." }.count, 1)
     }
 
     func testASavedPromptRowDrawsItsTextBesideTheTrashCan() {
@@ -179,6 +208,17 @@ final class ZAITests: XCTestCase {
         XCTAssertGreaterThan(label?.frame.height ?? 0, 8)
         XCTAssertGreaterThan(row.frame.height, 16)
         XCTAssertTrue(row.subviews.contains { $0 is NSImageView })
+    }
+
+    func testALongPresetRowShowsEveryLine() {
+        let prompt = String(repeating: "Keep every face exactly as photographed. ", count: 12)
+        let row = ZAIPromptMenuRow(prompt: prompt, onChoose: {}, onRemove: {})
+        let label = row.subviews.compactMap { $0 as? NSTextField }.first
+        XCTAssertEqual(label?.stringValue, prompt)
+        XCTAssertEqual(label?.maximumNumberOfLines, 0)
+        XCTAssertEqual(label?.cell?.truncatesLastVisibleLine, false)
+        XCTAssertGreaterThan(label?.frame.height ?? 0, 68)
+        XCTAssertEqual(row.frame.height, (label?.frame.height ?? 0) + 10)
     }
 
     func testTheCreditBalanceNegatesTheLedgerAndSubtractsThisMonthsUse() throws {

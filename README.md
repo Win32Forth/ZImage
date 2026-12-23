@@ -1,6 +1,6 @@
 # ZImage
 
-ZImager 2.1.1 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
+ZImager 2.1.2 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
 
 `DESIGN.md` is the plan. `STATUS.md` is the iteration log, newest first.
 
@@ -10,9 +10,13 @@ Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. 
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
 
+## What 2.1.2 changes
+
+The app is 2.1.2. The helper it installs stays 1.9.2. The menu beside Prompt is labeled Add Preset to Prompt. Choosing a preset adds it to the end of the prompt, so several presets can be used together. Add Preset stores the prompt in that list immediately. A prompt already in the list is stored again. The trash can removes one copy. Submit does not add the prompt to the list. Each preset is shown in full. While a folder listing is open, the up arrow selects the previous visible folder and the down arrow selects the next one. A folder that is collapsed is skipped. Left and right arrows still move between photos. Arrow keys still edit text while the ZAI prompt is being edited. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-2.1.2-macOS.dmg`, sha256 `bfd6eddcc386c4db1783d8b1d4573bd1df1dd2d397df9382206129d5ed460816`, 31009473 bytes.
+
 ## What 2.1.1 changes
 
-The app is 2.1.1. The helper it installs stays 1.9.2. ZAI is on the Touchup panel, to the right of Red Eye. Left and right arrows move the cursor while the ZAI prompt is being edited. The pull-down beside Prompt holds saved prompts. Apply adds a prompt that is not already in the list. The trash can removes one. The list stays when New Session is clicked. The amount beside Grok is the API credit balance for the team that owns the picture key. Add credits opens https://console.x.ai. The gear explains how to create the management key on that team, with Billing set to Read only and Allowed IP Address empty. Remove from Library on a photo in a folder uses that photo's catalog id. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-2.1.1-macOS.dmg`, sha256 `5166dff9ce5e15fad0bd5ef876e827ce960a9208a34c939cfe28d86936da6075`, 31005377 bytes.
+The app is 2.1.1. The helper it installs stays 1.9.2. ZAI is on the Touchup panel, to the right of Red Eye. Left and right arrows move the cursor while the ZAI prompt is being edited. The pull-down beside Prompt holds saved prompts. Apply adds a prompt that is not already in the list. The trash can removes one. The list stays when New Session is clicked. The amount beside Grok is the API credit balance for the team that owns the picture key. Add credits opens https://console.x.ai. The gear explains how to create the management key on that team, with Billing set to Read only and Allowed IP Address empty. Remove from Library on a photo in a folder uses that photo's catalog id. A server whose VERSION file is already 1.9.2 does not need Update Helper. The disk image is `Releases/ZImager-2.1.1-macOS.dmg`, sha256 `5166dff9ce5e15fad0bd5ef876e827ce960a9208a34c939cfe28d86936da6075`, 31005377 bytes. It stays out of git.
 
 ## What 2.1.0 changes
 
@@ -30,7 +34,7 @@ The amount beside Grok is the API credit balance for the team that owns the pict
 6. Copy the key. It is shown once. Keep a copy with the name you gave it.
 7. In ZImager, open the photo, open ZAI, click the gear, paste the key into Management key, and click Save Management Key.
 
-The balance then appears to the right of Grok. The same steps are in the ZAI settings sheet. Apply still uses the picture key. The management key only reads the balance, and it is stored in the Keychain.
+The balance then appears to the right of Grok. The same steps are in the ZAI settings sheet. Submit still uses the picture key. The management key only reads the balance, and it is stored in the Keychain.
 
 ## What 2.0.0 changes
 
@@ -226,7 +230,7 @@ Clean folder is in the Server three-bar menu. It removes catalog records in the 
 
 ## Install ZImager
 
-The published disk image is `Releases/ZImager-2.1.1-macOS.dmg`, sha256 `5166dff9ce5e15fad0bd5ef876e827ce960a9208a34c939cfe28d86936da6075`, 31005377 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The image is in the repository. The text in the image is `Releases/ZImager-2.1.1-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple. The 2.1.0, 2.0.0, and 1.9.6 images stay in the repository.
+The published disk image is `Releases/ZImager-2.1.2-macOS.dmg`, sha256 `bfd6eddcc386c4db1783d8b1d4573bd1df1dd2d397df9382206129d5ed460816`, 31009473 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The image is in the repository. The text in the image is `Releases/ZImager-2.1.2-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple. The 2.1.0, 2.0.0, and 1.9.6 images stay in the repository.
 
 1. Open the disk image.
 2. Drag **ZImager.app** onto the Applications link.
@@ -238,7 +242,7 @@ This copy is signed with a Developer ID and notarized by Apple. A Mac set to all
 
 Skip this if you only use Disk.
 
-Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor. The 1.9.3 app installs that same 1.9.2 helper. The 1.9.4, 1.9.5, 1.9.6, 2.0.0, 2.1.0, and 2.1.1 apps install it too. The helper source is unchanged.
+Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor. The 1.9.3 app installs that same 1.9.2 helper. The 1.9.4, 1.9.5, 1.9.6, 2.0.0, 2.1.0, 2.1.1, and 2.1.2 apps install it too. The helper source is unchanged.
 
 Each ZImager build runs `Vendor/embed-helper.sh` and puts Linux arm64 and amd64 binaries in the app. Add Server and Update Helper copy those onto the share, with a launcher named `zimage-helper`. The launcher picks the CPU, sets `GOMEMLIMIT=160MiB`, turns copy-on-write off for the catalog directory, and writes `config.yaml` only when that file is missing. The DSM task runs `sh` on that launcher. Checking Enabled does not start the task.
 

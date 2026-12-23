@@ -880,6 +880,9 @@ final class LibraryBrowser {
     var reorgPrefix = "Photos"
     /// Relative folder shown in the Photos and Videos grids. Review and Duplicates ignore it.
     var displayFolder = DisplayFolder.root
+    /// Up and down while the folder tree is showing. The tree installs this from the rows on screen.
+    @ObservationIgnored
+    var stepVisibleFolder: ((Int) -> Bool)?
     /// Text in the Server folder name field. Find copies this into `nameFilter`.
     var nameQuery = ""
     /// Applied name filter. The helper matches it inside the displayed folder.

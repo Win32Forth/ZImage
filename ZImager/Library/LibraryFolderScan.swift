@@ -30,6 +30,17 @@ enum LibraryFolderScan {
     }
 }
 
+/// Up and down move through the folders currently shown in the tree.
+enum FolderArrow {
+    /// Positive `delta` is the next visible folder. Negative is the previous one.
+    nonisolated static func neighbor(of current: String, in rows: [String], by delta: Int) -> String? {
+        guard delta != 0, let index = rows.firstIndex(of: current) else { return nil }
+        let next = index + (delta > 0 ? 1 : -1)
+        guard rows.indices.contains(next) else { return nil }
+        return rows[next]
+    }
+}
+
 /// Stills and videos in the clicked folder. One directory listing. Subfolders stay unopened.
 struct FolderMediaList: Sendable, Equatable {
     var stills: [LibraryAsset]
