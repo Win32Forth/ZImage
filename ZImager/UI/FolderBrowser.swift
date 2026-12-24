@@ -387,9 +387,9 @@ enum EditorFolderBookmark {
 /// PDF and sidecars stay off this grid. X3F is listed. Its cell uses the embedded preview.
 /// With `includeSubfolders`, stills and videos in nested folders are included.
 nonisolated enum FolderListing {
-    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, and X3F. Camera raw extensions are on `ProxyRenderer`.
+    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, PSD, and X3F. Camera raw extensions are on `ProxyRenderer`.
     static let stillExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "x3f",
+        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "psd", "x3f",
     ]
 
     static func list(folder: URL, includeSubfolders: Bool = false) throws -> [FolderEntry] {

@@ -12,7 +12,7 @@ nonisolated enum FolderDrop {
 
     /// Still photographs, camera raw files, and PDF. Video and other files stay out.
     static let extensions: Set<String> = [
-        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif",
+        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "psd",
         "raf", "arw", "dng", "cr2", "cr3", "nef", "nrw", "orf", "rw2", "pef", "srw",
         "erf", "raw", "rwl", "3fr", "fff", "iiq", "mos", "sr2", "x3f",
         "pdf",

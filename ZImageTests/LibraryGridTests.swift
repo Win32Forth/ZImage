@@ -846,6 +846,10 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertNil(FolderArrow.neighbor(of: "Photos/2000", in: rows, by: 1))
         XCTAssertNil(FolderArrow.neighbor(of: "missing", in: rows, by: 1))
         XCTAssertNil(FolderArrow.neighbor(of: "Photos", in: rows, by: 0))
+        XCTAssertTrue(FolderArrow.shouldOpen(1, alreadyOpen: false))
+        XCTAssertFalse(FolderArrow.shouldOpen(1, alreadyOpen: true))
+        XCTAssertFalse(FolderArrow.shouldOpen(-1, alreadyOpen: false))
+        XCTAssertFalse(FolderArrow.shouldOpen(0, alreadyOpen: false))
     }
 
     func testFolderTreeListsDirectoriesOnly() throws {

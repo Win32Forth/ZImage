@@ -114,11 +114,12 @@ func migrate(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == SchemaVersion {
-		return nil
-	}
 	if version > SchemaVersion {
 		return fmt.Errorf("catalog schema %d is newer than this helper", version)
+	}
+	if version == SchemaVersion {
+		// asset_vectors is additive. user_version stays 1 so helper 1.9.2 can still open this file.
+		return ensureAssetVectors(db)
 	}
 	tx, err := db.Begin()
 	if err != nil {
@@ -132,7 +133,41 @@ func migrate(db *sql.DB) error {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return ensureAssetVectors(db)
+}
+
+// assetVectorSQL creates the content-index table. It is not part of the cache ledger.
+// A later helper 1.9.2 process does not know this table and does not have to. It leaves the table in place.
+const assetVectorSQL = `
+CREATE TABLE IF NOT EXISTS asset_vectors (
+  asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (asset_id, model)
+);
+CREATE INDEX IF NOT EXISTS asset_vectors_model ON asset_vectors(model);
+`
+
+func ensureAssetVectors(db *sql.DB) error {
+	return execDB(db, assetVectorSQL)
+}
+
+func execDB(db *sql.DB, script string) error {
+	for _, stmt := range strings.Split(script, ";") {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		if _, err := db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func execScript(tx *sql.Tx, script string) error {
@@ -262,6 +297,16 @@ CREATE INDEX dhash_b5 ON assets(dhash_b5);
 CREATE INDEX derivative_group_id ON assets(derivative_group_id);
 CREATE INDEX placement ON assets(placement);
 CREATE INDEX detail_score ON assets(detail_score);
+
+CREATE TABLE asset_vectors (
+  asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (asset_id, model)
+);
+CREATE INDEX asset_vectors_model ON asset_vectors(model);
 
 INSERT INTO job_state (job_kind, run_state, pause_requested, safe_to_reboot, phase)
 VALUES ('reorg', 'idle', 0, 1, 'idle');

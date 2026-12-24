@@ -820,8 +820,25 @@ final class LibraryBrowser {
     private(set) var dateBusy = false
     /// True while Organize is reading the open folder.
     private(set) var organizeBusy = false
+    /// Set by Stop. The photo already being read or moved finishes. The next one stays.
+    private var organizeStop = false
     /// The Organize bar. Nil hides it.
     private(set) var organizeMeter: TouchupMeter?
+    /// True while a page of thumbnails is being indexed. Stop stays off while the loop is waiting.
+    private(set) var indexBusy = false
+    /// Set by Stop. The thumbnail already being read finishes.
+    private var indexStop = false
+    /// The index bar. Nil hides it.
+    private(set) var indexMeter: TouchupMeter?
+    /// Text in the content field. Search reads what is in the photo.
+    var contentQuery = ""
+    /// Replaces the photo grid while set, including an empty list.
+    private(set) var contentHits: [LibraryAsset]?
+    /// Stays on after the photo grid has been shown, so a server switch keeps indexing.
+    @ObservationIgnored private var contentIndexEnabled = false
+    @ObservationIgnored private var indexTask: Task<Void, Never>?
+    @ObservationIgnored private var indexGeneration = 0
+    @ObservationIgnored private var indexSpace: ContentSpace?
     /// True while Clean is deleting empty folders, or leftover catalog rows are being dropped.
     private(set) var cleanBusy = false
     /// True while Rescan is walking the displayed folder.
@@ -983,6 +1000,9 @@ final class LibraryBrowser {
 
     /// Switches the grid onto a paired helper. The next reload uses that client.
     func connect(_ client: HelperClient) {
+        indexGeneration += 1
+        indexTask?.cancel()
+        indexTask = nil
         self.client = client
         session.use(client)
         rows = []
@@ -1012,8 +1032,15 @@ final class LibraryBrowser {
         rescanBusy = false
         moveBusy = false
         organizeBusy = false
+        organizeStop = false
         cleanBusy = false
         organizeMeter = nil
+        indexBusy = false
+        indexStop = false
+        indexMeter = nil
+        contentQuery = ""
+        contentHits = nil
+        indexSpace = nil
         mergeBusy = false
         rescanMeter = nil
         mirrorMissing = []
@@ -1032,6 +1059,280 @@ final class LibraryBrowser {
         duplicateGroups = []
         duplicateNotice = nil
         fetchedDuplicateThumbs = []
+        if contentIndexEnabled {
+            ensureContentIndex()
+        }
+    }
+
+    /// The photo grid, or the content matches while a search is showing.
+    var listedAssets: [LibraryAsset] {
+        contentHits ?? rows
+    }
+
+    /// Uses this axis list for the next search. Indexing loads the Mac's own labels when this is empty.
+    func prepareContentSpace(_ space: ContentSpace) {
+        indexSpace = space
+    }
+
+    /// Starts indexing once the photo grid has been on screen. A second call does nothing.
+    func enableContentIndex() {
+        contentIndexEnabled = true
+        ensureContentIndex()
+    }
+
+    /// Stop finishes the thumbnail already being read, then leaves the loop.
+    func stopContentIndex() {
+        guard indexBusy, !indexStop else { return }
+        indexStop = true
+        if let meter = indexMeter {
+            indexMeter = TouchupMeter(
+                title: ContentIndexCopy.stopping,
+                done: meter.done,
+                total: meter.total,
+                fraction: meter.fraction
+            )
+        }
+    }
+
+    func clearContentSearch() {
+        contentQuery = ""
+        dismissContentHits()
+    }
+
+    /// Folder changes return to the catalog page. The typed words stay in the field.
+    func dismissContentHits() {
+        guard contentHits != nil else { return }
+        contentHits = nil
+        trimSelectionToRows()
+        refreshMirrorMarks()
+    }
+
+    /// Ranks the open folder. Words match the Mac's image labels. A weak score stays off the grid.
+    func searchContent() async {
+        let text = contentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            dismissContentHits()
+            return
+        }
+        if indexSpace == nil {
+            indexSpace = await Task.detached(priority: .utility) {
+                VisionTaxonomy.load()
+            }.value
+        }
+        guard let space = indexSpace else {
+            notice = ContentIndexCopy.noLabels
+            return
+        }
+        guard let vector = ContentQuery.vector(labels: space.labels, text: text) else {
+            contentHits = []
+            trimSelectionToRows()
+            notice = ContentIndexCopy.labelMiss
+            return
+        }
+        do {
+            let answer = try await client.indexSearch(
+                model: space.model,
+                folder: displayFolder,
+                values: vector,
+                limit: 50
+            )
+            switch answer {
+            case .missing:
+                notice = ContentIndexCopy.helperUpdate
+            case .rejected:
+                notice = ContentIndexCopy.searchFailed
+            case .value(let page):
+                let ids = ContentQuery.visible(page.matches.map { ($0.uid, $0.score) })
+                var found: [LibraryAsset] = []
+                for uid in ids {
+                    if Task.isCancelled { return }
+                    if let asset = try await client.catalogAsset(uid: uid) {
+                        found.append(asset)
+                    }
+                }
+                contentHits = found
+                trimSelectionToRows()
+                notice = found.isEmpty ? ContentIndexCopy.noMatch : nil
+                await loadContentThumbnails(found)
+                refreshMirrorMarks()
+            }
+        } catch {
+            notice = ContentIndexCopy.searchFailed
+        }
+    }
+
+    private func ensureContentIndex() {
+        guard contentIndexEnabled, indexTask == nil else { return }
+        let generation = indexGeneration
+        indexStop = false
+        indexTask = Task { @MainActor in
+            await self.indexLoop(generation: generation)
+        }
+    }
+
+    private var indexYields: Bool {
+        organizeBusy || dateBusy || removalBusy || cleanBusy || rescanBusy || moveBusy || mergeBusy || folderPreviewBuildBusy
+    }
+
+    private func indexLoop(generation: Int) async {
+        defer {
+            if indexGeneration == generation {
+                indexTask = nil
+                indexBusy = false
+                indexStop = false
+                indexMeter = nil
+            }
+        }
+        if indexSpace == nil {
+            indexSpace = await Task.detached(priority: .utility) {
+                VisionTaxonomy.load()
+            }.value
+        }
+        guard let space = indexSpace else {
+            if indexGeneration == generation, notice == nil {
+                notice = ContentIndexCopy.noLabels
+            }
+            return
+        }
+        var caughtUp = ""
+        var toldUpdate = false
+        var skipped: Set<String> = []
+        while indexGeneration == generation, !Task.isCancelled {
+            if indexStop { return }
+            while indexYields, indexGeneration == generation, !indexStop, !Task.isCancelled {
+                indexBusy = false
+                indexMeter = nil
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            if indexStop || indexGeneration != generation || Task.isCancelled { return }
+            let folder = ContentIndexPlan.folder(displayFolder: displayFolder, caughtUp: caughtUp)
+            let pending: IndexFetch<IndexPendingPage>
+            do {
+                pending = try await client.indexPending(
+                    model: space.model,
+                    folder: folder,
+                    limit: ContentIndexPlan.pageSize
+                )
+            } catch {
+                indexBusy = false
+                indexMeter = nil
+                try? await Task.sleep(for: .seconds(30))
+                continue
+            }
+            if indexGeneration != generation || Task.isCancelled { return }
+            switch pending {
+            case .missing:
+                indexBusy = false
+                indexMeter = nil
+                if !toldUpdate {
+                    notice = ContentIndexCopy.helperUpdate
+                    toldUpdate = true
+                }
+                try? await Task.sleep(for: .seconds(30))
+            case .rejected:
+                indexBusy = false
+                indexMeter = nil
+                try? await Task.sleep(for: .seconds(30))
+            case .value(let page):
+                let uids = page.uids.filter { !skipped.contains($0) }
+                if uids.isEmpty {
+                    if folder == displayFolder {
+                        caughtUp = displayFolder
+                        continue
+                    }
+                    indexBusy = false
+                    indexMeter = nil
+                    try? await Task.sleep(for: .seconds(30))
+                    continue
+                }
+                indexBusy = true
+                let title = folder.isEmpty ? "Indexing the library" : "Indexing this folder"
+                for (offset, uid) in uids.enumerated() {
+                    if indexStop {
+                        let fraction = uids.isEmpty ? nil : Double(offset) / Double(uids.count)
+                        indexMeter = TouchupMeter(
+                            title: ContentIndexCopy.stopping,
+                            done: offset,
+                            total: uids.count,
+                            fraction: fraction
+                        )
+                        return
+                    }
+                    while indexYields, !indexStop, indexGeneration == generation, !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                    if indexStop || indexGeneration != generation || Task.isCancelled { return }
+                    let fraction = Double(offset) / Double(uids.count)
+                    indexMeter = TouchupMeter(title: title, done: offset, total: uids.count, fraction: fraction)
+                    let jpeg = await indexJPEG(uid: uid)
+                    let vector = await Task.detached(priority: .utility) {
+                        jpeg.flatMap { VisionTaxonomy.encode(jpeg: $0, space: space) }
+                    }.value
+                    if indexGeneration != generation || Task.isCancelled { return }
+                    guard let vector else {
+                        skipped.insert(uid)
+                        continue
+                    }
+                    do {
+                        let stored = try await client.putVector(uid: uid, model: space.model, values: vector)
+                        if case .value = stored {
+                            continue
+                        }
+                        skipped.insert(uid)
+                    } catch {
+                        skipped.insert(uid)
+                    }
+                }
+                indexMeter = TouchupMeter(title: title, done: uids.count, total: uids.count, fraction: 1)
+                if !folder.isEmpty, folder == displayFolder, page.uids.count < ContentIndexPlan.pageSize {
+                    caughtUp = displayFolder
+                }
+            }
+        }
+    }
+
+    /// The catalog thumbnail, from the share when it is already there.
+    private func indexJPEG(uid: String) async -> Data? {
+        let root = libraryRoot
+        let relative = MirrorCopy.thumbRelative(uid: uid)
+        if !relative.isEmpty {
+            let cached = await Task.detached(priority: .utility) { () -> Data? in
+                let url = root.appendingPathComponent(relative)
+                guard let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= 2_000_000 else { return nil }
+                return data
+            }.value
+            if let cached { return cached }
+        }
+        return try? await client.thumbnail(uid: uid)
+    }
+
+    private func loadContentThumbnails(_ assets: [LibraryAsset]) async {
+        for asset in assets {
+            if Task.isCancelled { return }
+            rememberEditedFile(for: asset)
+            if cells[asset.uid]?.imageData != nil { continue }
+            guard asset.thumbRel != nil else { continue }
+            let url = thumbnailURL(uid: asset.uid)
+            do {
+                let data = try await client.thumbnail(uid: asset.uid)
+                fetchedThumbs.insert(asset.uid)
+                cells[asset.uid] = LibraryGridCell(
+                    imageData: data,
+                    thumbnailURL: url,
+                    badge: cellBadge(for: asset),
+                    placeholder: false
+                )
+            } catch {
+                if cells[asset.uid]?.imageData == nil {
+                    cells[asset.uid] = LibraryGridCell(
+                        imageData: nil,
+                        thumbnailURL: nil,
+                        badge: cellBadge(for: asset),
+                        placeholder: true
+                    )
+                }
+            }
+        }
     }
 
     func applyNameFilter() {
@@ -1761,7 +2062,7 @@ final class LibraryBrowser {
     }
 
     private func trimSelectionToRows() {
-        let alive = Set(rows.map(\.uid))
+        let alive = Set(listedAssets.map(\.uid))
         selectedUIDs = selectedUIDs.intersection(alive)
         selectionOrder = selectionOrder.filter { selectedUIDs.contains($0) }
         if let selectedUID, !alive.contains(selectedUID) {
@@ -1782,6 +2083,7 @@ final class LibraryBrowser {
         guard let uid else { return }
         if cells[uid]?.imageData != nil { return }
         let asset = reviewRows.first { $0.uid == uid }
+            ?? contentHits?.first { $0.uid == uid }
             ?? rows.first { $0.uid == uid }
             ?? duplicateGroups.lazy.flatMap(\.members).first { $0.uid == uid }
         guard let asset else { return }
@@ -1846,8 +2148,8 @@ final class LibraryBrowser {
 
     /// Selected files in the folder on screen. One selected row is enough.
     func moveTargets() -> [LibraryAsset] {
-        var chosen = rows.filter { selectedUIDs.contains($0.uid) }
-        if chosen.isEmpty, let selectedUID, let one = rows.first(where: { $0.uid == selectedUID }) {
+        var chosen = listedAssets.filter { selectedUIDs.contains($0.uid) }
+        if chosen.isEmpty, let selectedUID, let one = listedAssets.first(where: { $0.uid == selectedUID }) {
             chosen = [one]
         }
         return chosen.filter { $0.relPath != nil }
@@ -1960,6 +2262,17 @@ final class LibraryBrowser {
         !isMirror && librarySection == "Photos" && FolderOrganize.allows(displayFolder) && !organizePage().isEmpty
     }
 
+    /// Stop finishes the photo already being read or moved, then leaves the rest where they are.
+    func stopOrganize() {
+        guard organizeBusy, !organizeStop else { return }
+        organizeStop = true
+        if let meter = organizeMeter {
+            showOrganize(status: "Stopping after the current photo", done: meter.done, total: meter.total)
+        } else {
+            notice = "Stopping after the current photo."
+        }
+    }
+
     /// Yes reads the first page. Continue reads that page and the pages after it.
     /// A photo with no date goes to Photos/_Review. A dated photo goes to the one folder for that day.
     /// The folder is Photos/YYYY/YYYY-MM-DD, or that date plus a space and a description.
@@ -1982,8 +2295,10 @@ final class LibraryBrowser {
             return
         }
         organizeBusy = true
+        organizeStop = false
         defer {
             organizeBusy = false
+            organizeStop = false
             organizeMeter = nil
         }
         if repeating {
@@ -2005,7 +2320,12 @@ final class LibraryBrowser {
         var pageIndex = 0
         var seen: Set<String> = []
         var needsReload = false
+        var stopped = false
         while librarySection == "Photos", FolderOrganize.allows(displayFolder), nameFilter.isEmpty {
+            if organizeStop {
+                stopped = true
+                break
+            }
             if !folderPageCounting, let folderPhotoTotal, folderPhotoTotal > folderCount {
                 folderCount = folderPhotoTotal
             }
@@ -2025,6 +2345,7 @@ final class LibraryBrowser {
             stayed += step.stayed
             confirmed += step.confirmed
             shared += step.shared
+            if step.stopped { stopped = true }
             if step.confidenceMissed { confidenceMissed = true }
             let running = FolderOrganize.summary(
                 reviewed: reviewed,
@@ -2048,6 +2369,7 @@ final class LibraryBrowser {
                 pageIndex += 1
             }
             let progressed = step.reviewed + step.dated + step.confirmed > 0
+            if stopped { break }
             if !repeating || !progressed { break }
         }
         let done = FolderOrganize.summary(
@@ -2058,10 +2380,13 @@ final class LibraryBrowser {
             confirmed: confirmed,
             pages: max(pages, 1),
             confidenceMissed: confidenceMissed,
-            shared: shared
+            shared: shared,
+            stopped: stopped
         )
         if pages == 0 {
-            notice = "This folder has no photos on the first page."
+            notice = stopped
+                ? "Organize stopped before any photo was moved."
+                : "This folder has no photos on the first page."
             return
         }
         if needsReload {
@@ -2079,6 +2404,7 @@ final class LibraryBrowser {
         var confirmed = 0
         var shared = 0
         var confidenceMissed = false
+        var stopped = false
         var destinations: [String] = []
         var carried: [(path: String, jpeg: Data)] = []
     }
@@ -2135,7 +2461,13 @@ final class LibraryBrowser {
     ) async -> OrganizePageStep {
         var step = OrganizePageStep()
         let root = libraryRoot
+        func halt() -> Bool {
+            guard organizeStop else { return false }
+            step.stopped = true
+            return true
+        }
         for asset in targets {
+            if halt() { break }
             guard let rel = asset.relPath, let source = fileURL(for: asset) else {
                 step.stayed += 1
                 markOrganized(asset.uid, status: "Skipping a file with no path", seen: &seen, folderCount: folderCount)
@@ -2171,6 +2503,7 @@ final class LibraryBrowser {
                 }
                 return (day, matches, preview)
             }.value
+            if halt() { break }
             if let day = scan.day, FolderOrganize.alreadyPlaced(path: rel, day: day) {
                 // Confidence is stored only for the plain day folder. The helper refuses a described name.
                 if acceptConfirm, FolderOrganize.confidenceIsZero(confidence), scan.matches, rel.hasPrefix(day.folder + "/") {
@@ -2209,6 +2542,7 @@ final class LibraryBrowser {
                 directory = FolderOrganize.folder(for: nil)
             }
             let preview = scan.preview
+            if halt() { break }
             markOrganized(asset.uid, status: "Moving \(fileName) to \(directory)", seen: &seen, folderCount: folderCount)
             let move = await Task.detached(priority: .userInitiated) { () -> (placed: String?, moved: Bool, reference: String?) in
                 let outcome = FolderMove.perform(libraryRoot: root, items: [(rel, directory)])
@@ -3222,7 +3556,7 @@ final class LibraryBrowser {
     func libraryRemovalTargets(clicked: LibraryAsset) -> [LibraryAsset] {
         let chosen: [LibraryAsset]
         if selectedUIDs.contains(clicked.uid) {
-            chosen = rows.filter { selectedUIDs.contains($0.uid) }
+            chosen = listedAssets.filter { selectedUIDs.contains($0.uid) }
         } else {
             chosen = [clicked]
         }
@@ -3930,7 +4264,7 @@ final class LibraryBrowser {
         case "Duplicates":
             return duplicateGroups.flatMap(\.members)
         default:
-            return rows
+            return listedAssets
         }
     }
 
@@ -3985,7 +4319,7 @@ final class LibraryBrowser {
 
     func installEditedPreview(file: URL, jpeg: Data?) {
         let key = FolderEntry.cacheKey(for: file)
-        let pool = rows + reviewRows + duplicateGroups.flatMap(\.members)
+        let pool = listedAssets + reviewRows + duplicateGroups.flatMap(\.members)
         for asset in pool {
             guard let url = fileURL(for: asset), FolderEntry.cacheKey(for: url) == key else { continue }
             if let jpeg {
@@ -3997,7 +4331,7 @@ final class LibraryBrowser {
     }
 
     func openSelected() {
-        guard let selectedUID, let asset = rows.first(where: { $0.uid == selectedUID }) else { return }
+        guard let selectedUID, let asset = listedAssets.first(where: { $0.uid == selectedUID }) else { return }
         openInEditor(asset)
     }
 

@@ -147,6 +147,28 @@ struct LibraryPage: Decodable, Equatable, Sendable {
     var nextCursor: String
 }
 
+nonisolated struct IndexPendingPage: Decodable, Equatable, Sendable {
+    var model: String
+    var uids: [String]
+}
+
+nonisolated struct IndexMatch: Decodable, Equatable, Sendable {
+    var uid: String
+    var score: Double
+}
+
+nonisolated struct IndexSearchPage: Decodable, Equatable, Sendable {
+    var model: String
+    var matches: [IndexMatch]
+}
+
+/// `missing` is a helper that has no vector route, or a uid the catalog does not know.
+nonisolated enum IndexFetch<Value: Equatable & Sendable>: Equatable, Sendable {
+    case value(Value)
+    case missing
+    case rejected
+}
+
 struct LibraryEvent: Decodable, Equatable, Sendable {
     var uid: String
     var name: String
@@ -1381,6 +1403,105 @@ final class HelperClient {
             contentType: "application/json"
         )
         return response.status
+    }
+
+    /// Stills that have a thumbnail and no vector for this model. An empty folder is the whole library.
+    /// A helper without this route answers `.missing`.
+    func indexPending(model: String, folder: String, limit: Int) async throws -> IndexFetch<IndexPendingPage> {
+        var parts = URLComponents()
+        parts.queryItems = [
+            URLQueryItem(name: "model", value: model),
+            URLQueryItem(name: "folder", value: folder),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        let query = parts.percentEncodedQuery ?? ""
+        let response = try await perform(
+            path: "/v1/index/pending?\(query)",
+            method: "GET",
+            body: nil,
+            authorize: true,
+            timeout: 60
+        )
+        return try decodeIndex(response)
+    }
+
+    /// Stores one unit vector. The helper normalizes again and refuses a zero vector.
+    func putVector(uid: String, model: String, values: [Float]) async throws -> IndexFetch<Int> {
+        var values = values
+        guard (1...IndexVector.maxDim).contains(values.count), IndexVector.normalize(&values) else {
+            return .rejected
+        }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "model": model,
+            "dim": values.count,
+            "vector": IndexVector.pack(values),
+        ])
+        let response = try await perform(
+            path: "/v1/assets/\(Self.pathUID(uid))/vector",
+            method: "PUT",
+            body: body,
+            authorize: true,
+            timeout: 60,
+            contentType: "application/json"
+        )
+        if response.status == 401 { throw HelperError.unauthorized }
+        if response.status == 200 { return .value(values.count) }
+        if response.status == 404 { return .missing }
+        if response.status == 400 { return .rejected }
+        throw HelperError.offline
+    }
+
+    /// Ranks stored vectors in one folder. The query vector is not stored.
+    func indexSearch(model: String, folder: String, values: [Float], limit: Int) async throws -> IndexFetch<IndexSearchPage> {
+        var values = values
+        guard (1...IndexVector.maxDim).contains(values.count), IndexVector.normalize(&values) else {
+            return .rejected
+        }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "model": model,
+            "dim": values.count,
+            "vector": IndexVector.pack(values),
+            "folder": folder,
+            "limit": limit,
+        ])
+        let response = try await perform(
+            path: "/v1/index/search",
+            method: "POST",
+            body: body,
+            authorize: true,
+            timeout: 120,
+            contentType: "application/json"
+        )
+        return try decodeIndex(response)
+    }
+
+    /// One catalog row. A missing uid is nil. The body is the asset itself, not a page.
+    func catalogAsset(uid: String) async throws -> LibraryAsset? {
+        let response = try await perform(
+            path: "/v1/assets/\(Self.pathUID(uid))",
+            method: "GET",
+            body: nil,
+            authorize: true,
+            timeout: 60
+        )
+        if response.status == 404 { return nil }
+        guard response.status == 200 else {
+            if response.status == 401 { throw HelperError.unauthorized }
+            throw HelperError.offline
+        }
+        return try JSONDecoder().decode(LibraryAsset.self, from: response.body)
+    }
+
+    private func decodeIndex<Value: Decodable & Equatable & Sendable>(_ response: HelperResponse) throws -> IndexFetch<Value> {
+        if response.status == 401 { throw HelperError.unauthorized }
+        if response.status == 404 { return .missing }
+        if response.status == 400 { return .rejected }
+        guard response.status == 200 else { throw HelperError.offline }
+        return .value(try JSONDecoder().decode(Value.self, from: response.body))
+    }
+
+    private static func pathUID(_ uid: String) -> String {
+        uid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uid
     }
 
     func health() async throws -> HelperHealth {

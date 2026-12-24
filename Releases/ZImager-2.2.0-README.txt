@@ -1,0 +1,42 @@
+ZImager 2.2.0
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.0 changes
+------------------
+The helper this app installs is 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper. Stop a helper that is still
+1.9.2, then use Update Helper. The mirror uses the same helper.
+Photo edits on the mirror stay refused.
+
+On the Server folder grid, under the name field, a box says
+Search what is in the photo. Search, Clear, and Stop sit beside it.
+This Mac labels each thumbnail with the image names built into macOS,
+about 1,303 names, 16 photos at a time. The open folder is labeled
+first, then the rest of the library. Search covers the open folder
+and the folders inside it. Only a photo that has already been labeled
+can match. A word has to be one of those names, such as dog, beach,
+sunset, blue sky, or red wine. A red shirt and the color pink are
+not names in that list. Stop finishes the thumbnail already being read.
+
+The down arrow opens a closed folder the way a click does. An open
+folder stays open. Up does not open or close a folder.
+
+A Photoshop .psd file opens. The picture is the flattened composite.
+The layers are not read.
+
+Organize has Stop beside it. Stop finishes the photo already being
+moved and leaves the rest in place.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.

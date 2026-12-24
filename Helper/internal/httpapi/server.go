@@ -31,7 +31,8 @@ type Server struct {
 	Root          string
 	LibraryRootOK bool
 	AllowLoopback bool
-	// Mirror refuses edits. Discard, rescan, and reads stay available.
+	// Mirror refuses edits. Discard, rescan, reads, and the content-index routes stay available.
+	// The index routes write derived vectors only. DS124 uses this same binary.
 	Mirror       bool
 	Token        string
 	Catalog      *db.Catalog
@@ -234,6 +235,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/folders/rescan-page", s.guard(true, s.rescanPage))
 	mux.HandleFunc("/v1/duplicates", s.guard(true, s.duplicates))
 	mux.HandleFunc("/v1/assets/{uid}/thumbnail", s.guard(true, s.assetThumbnail))
+	mux.HandleFunc("/v1/assets/{uid}/vector", s.guard(true, s.assetVector))
+	mux.HandleFunc("/v1/index/pending", s.guard(true, s.indexPending))
+	mux.HandleFunc("/v1/index/search", s.guard(true, s.indexSearch))
 	mux.HandleFunc("/v1/assets/{uid}/facts", s.guard(true, s.assetFacts))
 	mux.HandleFunc("/v1/assets/{uid}/detail", s.guard(true, s.assetDetail))
 	mux.HandleFunc("/v1/assets/{uid}/date", s.guard(true, s.assetDate))
@@ -288,18 +292,22 @@ func (s *Server) guard(requireBearer bool, next func(http.ResponseWriter, *http.
 }
 
 // mirrorDenies reports a write the archive does not accept.
-// Discard, folder rescan, a folder rename the Mac already did, focus, and pairing stay available.
+// Discard, folder rescan, a folder rename the Mac already did, focus, pairing, and the content index stay available.
 // The rename route only updates catalog paths. It does not move the directory.
+// Vector routes store a derived index in this server's own catalog. They do not change a photo.
 func mirrorDenies(method, path string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead:
 		return false
 	}
 	switch path {
-	case "/v1/folders/rescan", "/v1/folders/rescan-page", "/v1/folders/rename", "/v1/focus", "/v1/pair/claim":
+	case "/v1/folders/rescan", "/v1/folders/rescan-page", "/v1/folders/rename", "/v1/focus", "/v1/pair/claim", "/v1/index/search":
 		return false
 	}
 	if strings.HasSuffix(path, "/to-removed") {
+		return false
+	}
+	if method == http.MethodPut && strings.HasPrefix(path, "/v1/assets/") && strings.HasSuffix(path, "/vector") {
 		return false
 	}
 	return true

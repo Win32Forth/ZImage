@@ -39,6 +39,11 @@ enum FolderArrow {
         guard rows.indices.contains(next) else { return nil }
         return rows[next]
     }
+
+    /// Down opens a closed folder the way a click does. Up leaves it closed.
+    nonisolated static func shouldOpen(_ delta: Int, alreadyOpen: Bool) -> Bool {
+        delta > 0 && !alreadyOpen
+    }
 }
 
 /// Stills and videos in the clicked folder. One directory listing. Subfolders stay unopened.

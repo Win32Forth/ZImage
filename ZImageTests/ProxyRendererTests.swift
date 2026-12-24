@@ -64,6 +64,21 @@ final class ProxyRendererTests: XCTestCase {
         XCTAssertGreaterThan(proxy.longEdge, 2000)
     }
 
+    func testPSDUsesThumbnailEntryPoint() throws {
+        let photoshop = try XCTUnwrap(
+            UTType("com.adobe.photoshop-image") ?? UTType(filenameExtension: "psd")
+        )
+        XCTAssertTrue(ProxyRenderer.openableContentTypes.contains(photoshop))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).psd")
+        try writeRaster(width: 80, height: 50, uti: photoshop, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let proxy = try ProxyRenderer.open(url: url)
+        XCTAssertEqual(proxy.entryPoint, .imageIOThumbnail)
+        XCTAssertEqual(proxy.width, 80)
+        XCTAssertEqual(proxy.height, 50)
+    }
+
     func testX3FAndPDFAreRejectedWithoutAProxy() throws {
         let x3f = FileManager.default.temporaryDirectory.appendingPathComponent("sample.x3f")
         try Data([0x46, 0x4F, 0x56, 0x62]).write(to: x3f)

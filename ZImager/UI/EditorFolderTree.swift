@@ -140,6 +140,9 @@ struct EditorFolderTree: View {
             let current = EditorFolderScan.key(open)
             guard let next = FolderArrow.neighbor(of: current, in: listed, by: delta) else { return false }
             guard let node = nodes.first(where: { $0.node.id == next }) else { return false }
+            if FolderArrow.shouldOpen(delta, alreadyOpen: expanded.contains(next)) {
+                toggle(node.node)
+            }
             model.selectBrowseFolder(node.node.url)
             return true
         }

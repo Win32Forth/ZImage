@@ -194,7 +194,7 @@ final class FolderBrowserTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let names = [
-            "photo.jpg", "photo.nef", "photo.x3f", "photo.gif", "clip.mp4",
+            "photo.jpg", "photo.nef", "photo.psd", "photo.x3f", "photo.gif", "clip.mp4",
             "notes.txt", "page.pdf", "edit.zimg", "side.xmp",
         ]
         for name in names {
@@ -206,7 +206,7 @@ final class FolderBrowserTests: XCTestCase {
         let entries = try FolderListing.list(folder: root)
         XCTAssertEqual(
             entries.map(\.name),
-            ["child", "clip.mp4", "photo.gif", "photo.jpg", "photo.nef", "photo.x3f"]
+            ["child", "clip.mp4", "photo.gif", "photo.jpg", "photo.nef", "photo.psd", "photo.x3f"]
         )
         XCTAssertTrue(try XCTUnwrap(entries.first { $0.name == "clip.mp4" }).isVideo)
         XCTAssertFalse(try XCTUnwrap(entries.first { $0.name == "photo.nef" }).isVideo)
@@ -214,6 +214,7 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertFalse(FolderListing.isStill(root.appendingPathComponent("page.pdf")))
         XCTAssertFalse(FolderListing.isStill(root.appendingPathComponent("edit.zimg")))
         XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.jpg")))
+        XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.psd")))
 
         let files = entries.filter { !$0.isDirectory }
         XCTAssertEqual(

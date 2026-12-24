@@ -9,6 +9,7 @@ final class FolderDropTests: XCTestCase {
         XCTAssertTrue(FolderDrop.accepts("frame.heic"))
         XCTAssertTrue(FolderDrop.accepts("camera.DNG"))
         XCTAssertTrue(FolderDrop.accepts("sensor.x3f"))
+        XCTAssertTrue(FolderDrop.accepts("Layer.psd"))
         XCTAssertFalse(FolderDrop.accepts("notes.txt"))
         XCTAssertFalse(FolderDrop.accepts("clip.mp4"))
         XCTAssertFalse(FolderDrop.accepts("cache.lzc"))

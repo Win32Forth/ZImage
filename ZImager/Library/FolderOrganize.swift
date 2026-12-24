@@ -216,13 +216,21 @@ nonisolated enum FolderOrganize {
         confirmed: Int = 0,
         pages: Int = 1,
         confidenceMissed: Bool = false,
-        shared: Int = 0
+        shared: Int = 0,
+        stopped: Bool = false
     ) -> String {
         let done = reviewed + dated + stayed
         let photos = done == 1 ? "photo" : "photos"
-        let lead = pages > 1
-            ? "Organized \(pages) pages, \(done) \(photos)."
-            : "Organized the first page, \(done) \(photos)."
+        let lead: String
+        if stopped {
+            lead = done == 0
+                ? "Organize stopped before any photo was moved."
+                : "Organize stopped after \(done) \(photos)."
+        } else if pages > 1 {
+            lead = "Organized \(pages) pages, \(done) \(photos)."
+        } else {
+            lead = "Organized the first page, \(done) \(photos)."
+        }
         var parts = [lead]
         if reviewed > 0 {
             parts.append(reviewed == 1 ? "1 went to Photos/_Review." : "\(reviewed) went to Photos/_Review.")
@@ -246,6 +254,9 @@ nonisolated enum FolderOrganize {
             parts.append(shared == 1
                 ? "1 photo has two folders for its date."
                 : "\(shared) photos have two folders for their date.")
+        }
+        if stopped, done > 0 {
+            parts.append("The rest were left in place.")
         }
         return parts.joined(separator: " ")
     }

@@ -39,4 +39,13 @@ func TestMirrorDeniesEditsAndKeepsDiscard(t *testing.T) {
 	if !mirrorDenies(http.MethodPost, "/v1/reorg/start") {
 		t.Fatal("reorg was allowed")
 	}
+	if mirrorDenies(http.MethodPost, "/v1/index/search") {
+		t.Fatal("index search was refused")
+	}
+	if mirrorDenies(http.MethodPut, "/v1/assets/abc/vector") {
+		t.Fatal("vector store was refused")
+	}
+	if !mirrorDenies(http.MethodPut, "/v1/assets/abc/facts") {
+		t.Fatal("facts were allowed")
+	}
 }

@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+func TestExistingCatalogGainsVectorTableWithoutSchemaBump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog", "catalog.db")
+	catalog, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Write.Exec(`DROP TABLE asset_vectors`); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.Close(); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	var version int
+	if err := catalog.Read.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("user_version %d %v", version, err)
+	}
+	var name string
+	if err := catalog.Read.QueryRow(`SELECT name FROM sqlite_master WHERE name = 'asset_vectors'`).Scan(&name); err != nil || name != "asset_vectors" {
+		t.Fatalf("table %q %v", name, err)
+	}
+}
+
 func TestSchemaJobStateAndPragmas(t *testing.T) {
 	if strings.Contains(schemaSQL, "CHECK") || strings.Contains(schemaSQL, "id = 1") {
 		t.Fatal("job_state must not be a single checked id")
@@ -75,6 +102,13 @@ func TestSchemaJobStateAndPragmas(t *testing.T) {
 	}
 	if _, err := catalog.Write.Exec(`INSERT INTO job_state (job_kind, run_state, pause_requested, safe_to_reboot, phase) VALUES ('reorg', 'idle', 0, 1, 'idle')`); err == nil {
 		t.Fatal("duplicate job_kind was accepted")
+	}
+	var vectorSQL string
+	if err := catalog.Read.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'asset_vectors'`).Scan(&vectorSQL); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(vectorSQL, "PRIMARY KEY (asset_id, model)") {
+		t.Fatalf("asset_vectors sql %s", vectorSQL)
 	}
 
 	res, err := catalog.Write.Exec(`INSERT INTO assets (uid, rel_path, byte_size, ext, media_class, reorg_policy, phase, discovered_at, updated_at) VALUES ('u1', 'Photos/a.jpg', 10, 'jpg', 'image', 'move', 'discovered', '2026-11-04T00:00:00Z', '2026-11-04T00:00:00Z')`)

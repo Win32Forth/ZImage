@@ -65,6 +65,10 @@ nonisolated enum ProxyRenderer {
         if let raw = UTType("public.camera-raw-image"), !types.contains(raw) {
             types.append(raw)
         }
+        if let psd = UTType("com.adobe.photoshop-image") ?? UTType(filenameExtension: "psd"),
+           !types.contains(psd) {
+            types.append(psd)
+        }
         for ext in rawExtensions.sorted() {
             if let type = UTType(filenameExtension: ext), !types.contains(type) {
                 types.append(type)

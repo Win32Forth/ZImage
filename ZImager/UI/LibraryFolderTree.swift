@@ -74,6 +74,9 @@ struct LibraryFolderTree: View {
             guard let next = FolderArrow.neighbor(of: browser.displayFolder, in: rows, by: delta) else {
                 return false
             }
+            if FolderArrow.shouldOpen(delta, alreadyOpen: expanded.contains(next)) {
+                toggle(next)
+            }
             onSelect(next)
             return true
         }

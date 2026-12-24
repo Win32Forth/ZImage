@@ -25,7 +25,7 @@ extension LibraryBrowser {
             mirrorMissing = []
             return
         }
-        let paths = rows.compactMap(\.relPath).filter { $0.hasPrefix("Photos/") }
+        let paths = listedAssets.compactMap(\.relPath).filter { $0.hasPrefix("Photos/") }
         let servers = HelperServerList.load(defaults: .standard)
         guard let main = MirrorRoster.mainRow(in: servers),
               let root = LibraryFolderBookmark.url(from: main.bookmark) else {

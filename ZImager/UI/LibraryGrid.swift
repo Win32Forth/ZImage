@@ -67,6 +67,17 @@ struct LibraryGrid: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
+                if media == "photo", live {
+                    contentSearchBar
+                }
+                if let meter = browser.indexMeter {
+                    TouchupProgressBar(
+                        meter: meter,
+                        identifier: "Index progress",
+                        caption: rescanProgressCaption(meter)
+                    )
+                    .padding(.horizontal, 8)
+                }
                 if let meter = browser.organizeMeter {
                     TouchupProgressBar(
                         meter: meter,
@@ -113,6 +124,12 @@ struct LibraryGrid: View {
             if browser.session.isEmptyOffline {
                 LibraryEmptyState()
                     .padding(16)
+            } else if media == "photo", let hits = browser.contentHits, hits.isEmpty {
+                Text("No photos match that search.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
             } else if browser.rows.isEmpty && !browser.nameFilter.isEmpty {
                 Text("No photos match that name.")
                     .font(.system(size: 13))
@@ -124,7 +141,7 @@ struct LibraryGrid: View {
                 ScrollViewReader { scroller in
                     ScrollView {
                         LazyVGrid(columns: columns(for: proxy.size.width), alignment: .leading, spacing: 16) {
-                            ForEach(browser.rows, id: \.uid) { asset in
+                            ForEach(gridAssets, id: \.uid) { asset in
                                 cell(asset)
                                     .id(asset.uid)
                             }
@@ -176,6 +193,7 @@ struct LibraryGrid: View {
             browser.refreshMirrorMarks()
         }
         .onChange(of: browser.displayFolder) { _, folder in
+            browser.dismissContentHits()
             guard DisplayFolder.isRemovedShelf(folder) else { return }
             if !browser.nameQuery.isEmpty || !browser.nameFilter.isEmpty {
                 browser.clearNameFilter()
@@ -208,6 +226,11 @@ struct LibraryGrid: View {
         }
         .task(id: "\(media ?? "")|\(browser.displayFolder)|\(browser.nameFilter)|\(live)") {
             guard live else { return }
+            if media == "photo" {
+                browser.enableContentIndex()
+            } else {
+                browser.dismissContentHits()
+            }
             await browser.showFocus()
             await browser.reload(media: media)
             while !Task.isCancelled {
@@ -224,6 +247,47 @@ struct LibraryGrid: View {
                 }
             }
         }
+    }
+
+    /// Content matches replace the photo grid. Videos keep the catalog page.
+    private var gridAssets: [LibraryAsset] {
+        if media == "photo" {
+            return browser.listedAssets
+        }
+        return browser.rows
+    }
+
+    private var contentSearchBar: some View {
+        HStack(spacing: 8) {
+            TextField("Search what is in the photo", text: $browser.contentQuery)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 13))
+                .frame(width: 240)
+                .onSubmit {
+                    Task { await browser.searchContent() }
+                }
+                .accessibilityIdentifier("Content search")
+                .help("Matches image labels this Mac stored for each thumbnail, such as sunset or dog. A sentence only matches those labels. \(ContentIndexCopy.helperUpdate)")
+            libraryPushButton("Search", identifier: "Search content") {
+                Task { await browser.searchContent() }
+            }
+            .help("Searches the open folder. Photos that are not indexed yet stay out of the results.")
+            libraryPushButton("Clear", identifier: "Clear content") {
+                browser.clearContentSearch()
+            }
+            .disabled(
+                browser.contentHits == nil
+                    && browser.contentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            )
+            .help("Shows the folder page again.")
+            libraryPushButton("Stop", identifier: "Stop index") {
+                browser.stopContentIndex()
+            }
+            .disabled(!browser.indexBusy)
+            .help("Finishes the photo already being read, then pauses indexing.")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     /// An orphan that is not selected is red. A selected orphan is purple. Any other selected photo is green.
@@ -323,11 +387,11 @@ struct LibraryGrid: View {
                 asset.uid,
                 shift: flags.contains(.shift),
                 extend: flags.contains(.command),
-                order: browser.rows.map(\.uid)
+                order: gridAssets.map(\.uid)
             )
         }
         .onTapGesture(count: 2) {
-            browser.selectRow(asset.uid, shift: false, order: browser.rows.map(\.uid))
+            browser.selectRow(asset.uid, shift: false, order: gridAssets.map(\.uid))
             browser.openPrimary(asset)
         }
         .contextMenu {
@@ -425,7 +489,7 @@ struct LibraryGrid: View {
         .accessibilityLabel(browser.filename(for: asset))
         .overlay {
             ControlClickCatcher {
-                browser.selectRow(asset.uid, shift: false, extend: true, order: browser.rows.map(\.uid))
+                browser.selectRow(asset.uid, shift: false, extend: true, order: gridAssets.map(\.uid))
             }
             .accessibilityHidden(true)
         }

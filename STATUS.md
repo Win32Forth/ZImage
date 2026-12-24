@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-23 — ZImager 2.2.0 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.0-macOS.dmg` and GitHub release v2.2.0.
+- Notes: The disk image is `Releases/ZImager-2.2.0-macOS.dmg`, sha256 `f85637c54993812e8426b2ffdbac138c5dae014f2fcc35bf344b1090d8990d39`, 31096001 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.0-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `f7423897-5b39-4c03-a5c8-31ea1bdbf34d` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `b55d96a9-5df1-4f4f-98f5-cdd0ead83f02` Accepted. Marketing version 2.2.0 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` are 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 23, 2026. The Server folder grid can search the Mac's image names. The open folder is labeled first, 16 photos at a time. The down arrow opens a closed folder. A Photoshop .psd file opens as its flattened picture. Organize has Stop. The 2.1.2, 2.1.0, 2.0.0, and 1.9.6 images stay in the repository.
+
 ## 2026-12-23 — ZImager 2.1.2 disk image
 
 - Status: done

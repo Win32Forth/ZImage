@@ -129,17 +129,25 @@ struct DateInspector: View {
         }
         .disabled(browser.dateTargets().isEmpty || browser.dateBusy || browser.organizeBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
         if browser.librarySection == "Photos" {
-            Button("Organize") {
-                organizeFolder = browser.displayFolder
-                if !browser.nameFilter.isEmpty {
-                    browser.notice = "Clear the name filter before Organize."
-                } else {
-                    confirmsOrganize = true
+            HStack(spacing: 8) {
+                Button("Organize") {
+                    organizeFolder = browser.displayFolder
+                    if !browser.nameFilter.isEmpty {
+                        browser.notice = "Clear the name filter before Organize."
+                    } else {
+                        confirmsOrganize = true
+                    }
                 }
+                .disabled(!browser.canOrganizeFirstPage() || browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
+                .accessibilityIdentifier("Organize")
+                .help("Asks before it reads this folder. A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD. A photo already in that year and day folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. Continue does this page and the pages after it. No leaves every file where it is.")
+                Button("Stop") {
+                    browser.stopOrganize()
+                }
+                .disabled(!browser.organizeBusy)
+                .accessibilityIdentifier("Stop organize")
+                .help("Stops after the photo now being read or moved. Photos already moved stay where they were put. The rest stay in this folder.")
             }
-            .disabled(!browser.canOrganizeFirstPage() || browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
-            .accessibilityIdentifier("Organize")
-            .help("Asks before it reads this folder. A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD. A photo already in that year and day folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. Continue does this page and the pages after it. No leaves every file where it is.")
             Button("Clean") {
                 cleanFolder = browser.displayFolder
                 confirmsEmptyClean = true
@@ -197,6 +205,7 @@ struct DateInspector: View {
     private var selectedAsset: LibraryAsset? {
         guard let uid = browser.selectedUID else { return nil }
         if let asset = browser.reviewRows.first(where: { $0.uid == uid }) { return asset }
+        if let asset = browser.contentHits?.first(where: { $0.uid == uid }) { return asset }
         if let asset = browser.rows.first(where: { $0.uid == uid }) { return asset }
         for group in browser.duplicateGroups {
             if let asset = group.members.first(where: { $0.uid == uid }) {

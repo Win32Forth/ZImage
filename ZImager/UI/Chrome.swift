@@ -6843,7 +6843,7 @@ struct Chrome: View {
         case "Duplicates":
             return browser.duplicateGroups.flatMap(\.members)
         default:
-            return browser.rows
+            return browser.listedAssets
         }
     }
 

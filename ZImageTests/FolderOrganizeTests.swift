@@ -49,6 +49,14 @@ final class FolderOrganizeTests: XCTestCase {
             FolderOrganize.summary(reviewed: 1, dated: 2, duplicates: 1, stayed: 1),
             "Organized the first page, 4 photos. 1 went to Photos/_Review. 2 went to date folders. 1 duplicate preview was saved. 1 stayed."
         )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 2, dated: 1, duplicates: 0, stayed: 3, stopped: true),
+            "Organize stopped after 6 photos. 2 went to Photos/_Review. 1 went to a date folder. 3 stayed. The rest were left in place."
+        )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 0, stopped: true),
+            "Organize stopped before any photo was moved."
+        )
     }
 
     func testMovePlacesTheFileAndADuplicatePreview() throws {
