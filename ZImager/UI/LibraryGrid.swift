@@ -70,7 +70,14 @@ struct LibraryGrid: View {
                 if media == "photo", live {
                     contentSearchBar
                 }
-                if let meter = browser.indexMeter {
+                if browser.contentSearchBusy {
+                    TouchupProgressBar(
+                        meter: TouchupMeter(title: "Searching this folder", done: 0, total: 0, fraction: nil),
+                        identifier: "Content search progress",
+                        caption: "Searching this folder"
+                    )
+                    .padding(.horizontal, 8)
+                } else if let meter = browser.indexMeter {
                     TouchupProgressBar(
                         meter: meter,
                         identifier: "Index progress",
@@ -258,33 +265,65 @@ struct LibraryGrid: View {
     }
 
     private var contentSearchBar: some View {
-        HStack(spacing: 8) {
-            TextField("Search what is in the photo", text: $browser.contentQuery)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13))
-                .frame(width: 240)
-                .onSubmit {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                TextField("Search what is in the photo", text: $browser.contentQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13))
+                    .frame(width: 240)
+                    .onSubmit {
+                        Task { await browser.searchContent() }
+                    }
+                    .onChange(of: browser.contentQuery) { _, _ in
+                        browser.refreshContentSuggestions()
+                    }
+                    .accessibilityIdentifier("Content search")
+                    .help("Matches image labels this Mac stored for each thumbnail, such as sunset or dog. A sentence only matches those labels. Names from this Mac are listed under the field as you type. \(ContentIndexCopy.helperUpdate)")
+                libraryPushButton("Search", identifier: "Search content") {
                     Task { await browser.searchContent() }
                 }
-                .accessibilityIdentifier("Content search")
-                .help("Matches image labels this Mac stored for each thumbnail, such as sunset or dog. A sentence only matches those labels. \(ContentIndexCopy.helperUpdate)")
-            libraryPushButton("Search", identifier: "Search content") {
-                Task { await browser.searchContent() }
+                .help("Searches the open folder. Photos that are not indexed yet stay out of the results.")
+                libraryPushButton("Clear", identifier: "Clear content") {
+                    browser.clearContentSearch()
+                }
+                .disabled(
+                    browser.contentHits == nil
+                        && browser.contentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+                .help("Shows the folder page again.")
+                libraryPushButton("Stop", identifier: "Stop index") {
+                    browser.stopContentIndex()
+                }
+                .disabled(!browser.indexBusy)
+                .help("Finishes the photo already being read, then pauses indexing.")
             }
-            .help("Searches the open folder. Photos that are not indexed yet stay out of the results.")
-            libraryPushButton("Clear", identifier: "Clear content") {
-                browser.clearContentSearch()
+            if !browser.contentSuggestions.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(browser.contentSuggestions, id: \.self) { name in
+                            Button {
+                                browser.chooseContentSuggestion(name)
+                            } label: {
+                                Text(name)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ChromePalette.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("Content suggestion \(name)")
+                        }
+                    }
+                }
+                .frame(width: 240)
+                .frame(height: min(220, CGFloat(browser.contentSuggestions.count) * 26))
+                .background(ChromePalette.panel)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(ChromePalette.hairline)
+                )
             }
-            .disabled(
-                browser.contentHits == nil
-                    && browser.contentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            )
-            .help("Shows the folder page again.")
-            libraryPushButton("Stop", identifier: "Stop index") {
-                browser.stopContentIndex()
-            }
-            .disabled(!browser.indexBusy)
-            .help("Finishes the photo already being read, then pauses indexing.")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -458,7 +497,7 @@ struct LibraryGrid: View {
                 .disabled(
                     browser.fileURL(for: asset) == nil
                         || browser.removalBusy || browser.dateBusy || browser.organizeBusy || browser.cleanBusy
-                        || browser.rescanBusy || browser.moveBusy || browser.mergeBusy
+                        || browser.moveBusy || browser.mergeBusy
                         || model.mergePreviewBusy
                 )
                 .accessibilityIdentifier("Rename")

@@ -127,7 +127,7 @@ struct DateInspector: View {
             let typed = captureText
             Task { await browser.setCaptureDate(typed) }
         }
-        .disabled(browser.dateTargets().isEmpty || browser.dateBusy || browser.organizeBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
+        .disabled(browser.dateTargets().isEmpty || browser.dateBusy || browser.organizeBusy || browser.removalBusy || browser.cleanBusy || browser.moveBusy || browser.mergeBusy)
         if browser.librarySection == "Photos" {
             HStack(spacing: 8) {
                 Button("Organize") {
@@ -233,6 +233,8 @@ struct MoveFolderPanel: View {
     @Bindable var browser: LibraryBrowser
     @State private var folderText = ""
     @State private var subfolder = false
+    @State private var moveFolder = false
+    @State private var mergeFolders = false
     @AppStorage(FolderPanelStore.move) private var collapsed = false
 
     var body: some View {
@@ -252,18 +254,34 @@ struct MoveFolderPanel: View {
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                    .disabled(moveFolder)
                     .accessibilityIdentifier("Sub-folder of this folder")
+                HStack(spacing: 12) {
+                    Toggle("Move current folder", isOn: $moveFolder)
+                        .accessibilityIdentifier("Move current folder")
+                        .help("Moves the open folder into the folder you type. The folder keeps its name. That folder has to be in the library already.")
+                    Toggle("merge", isOn: $mergeFolders)
+                        .disabled(!moveFolder)
+                        .accessibilityIdentifier("Merge folders")
+                        .help("When that folder already contains one with this name, moves the photos into it. A matching file name gets -2. This folder is left empty.")
+                }
+                .toggleStyle(.checkbox)
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .onChange(of: moveFolder) { _, on in
+                    if on { subfolder = false }
+                    if !on { mergeFolders = false }
+                }
                 Button("Move to Folder") {
                     move()
                 }
                 .disabled(folderText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || browser.moveTargets().isEmpty
+                    || (!moveFolder && browser.moveTargets().isEmpty)
                     || browser.moveBusy
                     || browser.dateBusy
                     || browser.organizeBusy
                     || browser.removalBusy
                     || browser.cleanBusy
-                    || browser.rescanBusy
                     || browser.mergeBusy)
                 .accessibilityIdentifier("Move to Folder")
             }
@@ -276,6 +294,11 @@ struct MoveFolderPanel: View {
 
     private func move() {
         let typed = folderText
+        if moveFolder {
+            let merging = mergeFolders
+            Task { await browser.moveCurrentFolder(into: typed, merge: merging) }
+            return
+        }
         let nested = subfolder
         Task { await browser.moveSelected(to: typed, subfolder: nested) }
     }

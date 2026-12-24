@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-24 — ZImager 2.2.1 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.1-macOS.dmg` and GitHub release v2.2.1.
+- Notes: The disk image is `Releases/ZImager-2.2.1-macOS.dmg`, sha256 `8c709cfb342340d6a76c715e40f1301e27c308e55fbf97fbb6dd27d77c869143`, 31129792 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.1-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `63d0f5e6-4041-42c8-9e1e-f8937ff40bf5` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `c848f37d-0cff-45cd-b23f-fb816775964d` Accepted. Marketing version 2.2.1 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 24, 2026. Search lists matching macOS image names while you type. Move to Folder, Set date, and Rename stay available during a library rescan. Move current folder nests the open folder and keeps catalog ids. Merge moves the photos into an existing folder of the same name, renames a matching file with `-2`, and leaves the source folder for Clean. The 2.2.0, 2.1.2, 2.1.0, 2.0.0, and 1.9.6 images stay in the repository.
+
 ## 2026-12-23 — ZImager 2.2.0 disk image
 
 - Status: done

@@ -24,6 +24,18 @@ final class ContentIndexTests: XCTestCase {
         )
     }
 
+    func testSuggestionsCompleteAStartedWord() {
+        let labels = ["beach", "car", "caramel", "cardboard_box", "toolbox", "red_wine", "red_envelope", "unclassified"]
+        XCTAssertEqual(
+            ContentSuggest.matches(labels: labels, typed: "car"),
+            ["car", "caramel", "cardboard box"]
+        )
+        XCTAssertEqual(ContentSuggest.matches(labels: labels, typed: "box"), ["cardboard box"])
+        XCTAssertEqual(ContentSuggest.matches(labels: labels, typed: "red w"), ["red wine"])
+        XCTAssertEqual(ContentSuggest.matches(labels: labels, typed: ""), [])
+        XCTAssertEqual(ContentSuggest.matches(labels: labels, typed: "castle"), [])
+    }
+
     func testOpenFolderIsIndexedBeforeTheLibrary() {
         XCTAssertEqual(ContentIndexPlan.folder(displayFolder: "Photos/2024", caughtUp: ""), "Photos/2024")
         XCTAssertEqual(ContentIndexPlan.folder(displayFolder: "Photos/2024", caughtUp: "Photos/2024"), "")
@@ -88,6 +100,7 @@ final class ContentSearchTests: XCTestCase {
         browser.displayFolder = "Photos/2024"
         browser.contentQuery = "sunset"
         await browser.searchContent()
+        XCTAssertFalse(browser.contentSearchBusy)
         XCTAssertEqual(browser.contentHits?.map(\.uid), ["sun"])
         XCTAssertEqual(browser.listedAssets.map(\.uid), ["sun"])
         XCTAssertNil(browser.notice)
@@ -101,6 +114,7 @@ final class ContentSearchTests: XCTestCase {
         browser.prepareContentSpace(ContentSpace(model: "vision-test", labels: ["sunset", "unclassified"]))
         browser.contentQuery = "sunset"
         await browser.searchContent()
+        XCTAssertFalse(browser.contentSearchBusy)
         XCTAssertNil(browser.contentHits)
         XCTAssertEqual(browser.notice, ContentIndexCopy.helperUpdate)
         XCTAssertTrue(browser.notice?.contains(HelperRelease.version) == true)
@@ -112,8 +126,29 @@ final class ContentSearchTests: XCTestCase {
         browser.prepareContentSpace(ContentSpace(model: "vision-test", labels: ["sunset", "unclassified"]))
         browser.contentQuery = "castle"
         await browser.searchContent()
+        XCTAssertFalse(browser.contentSearchBusy)
         XCTAssertEqual(browser.contentHits, [])
         XCTAssertEqual(browser.notice, ContentIndexCopy.labelMiss)
+    }
+
+    func testChoosingASuggestionFillsTheFieldAndClosesTheList() {
+        let fake = ContentFake()
+        let browser = browser(fake)
+        browser.prepareContentSpace(ContentSpace(
+            model: "vision-test",
+            labels: ["car", "cardboard_box", "toolbox", "unclassified"]
+        ))
+        browser.contentQuery = "box"
+        browser.refreshContentSuggestions()
+        XCTAssertEqual(browser.contentSuggestions, ["cardboard box"])
+        browser.chooseContentSuggestion("cardboard box")
+        XCTAssertEqual(browser.contentQuery, "cardboard box")
+        XCTAssertEqual(browser.contentSuggestions, [])
+        browser.refreshContentSuggestions()
+        XCTAssertEqual(browser.contentSuggestions, [])
+        browser.contentQuery = "car"
+        browser.refreshContentSuggestions()
+        XCTAssertEqual(browser.contentSuggestions, ["car", "cardboard box"])
         XCTAssertEqual(fake.paths, [])
     }
 

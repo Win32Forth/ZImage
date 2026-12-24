@@ -454,6 +454,54 @@ final class FolderBrowserTests: XCTestCase {
             [LibraryItemMenu.rename, FolderTreeMenu.openInFinder]
         )
         XCTAssertEqual(FolderTreeMenu.titles(renameAllowed: false), [FolderTreeMenu.openInFinder])
+        let year = { (path: String) in path == "Photos/2012" || path == "Photos/2012/Trip" }
+        let misc = try XCTUnwrap(FolderInto.placement(folder: "Photos/2012 Misc", typed: "2012", exists: year).get())
+        XCTAssertEqual(misc.destination, "Photos/2012/2012 Misc")
+        XCTAssertEqual(misc.parent, "Photos/2012")
+        XCTAssertEqual(
+            try FolderInto.placement(folder: "Photos/2012 Misc", typed: "Photos/2012", exists: year).get().destination,
+            "Photos/2012/2012 Misc"
+        )
+        XCTAssertEqual(
+            try FolderInto.placement(folder: "Photos/2012 Misc", typed: "photos/2012", exists: year).get().destination,
+            "Photos/2012/2012 Misc"
+        )
+        XCTAssertEqual(
+            try FolderInto.placement(folder: "Photos/2012 Misc", typed: "2012/Trip", exists: year).get().destination,
+            "Photos/2012/Trip/2012 Misc"
+        )
+        XCTAssertEqual(
+            FolderInto.placement(folder: "Photos/2012 Misc", typed: "1999", exists: year),
+            .failure(.missing)
+        )
+        XCTAssertEqual(
+            FolderInto.placement(folder: "Photos/2012 Misc", typed: "2012", exists: { $0 == "Photos/2012" || $0 == "Photos/2012/2012 Misc" }),
+            .failure(.taken)
+        )
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/2012 Misc", typed: "   ", exists: year), .failure(.empty))
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/2012 Misc", typed: "2012\\Trip", exists: year), .failure(.invalid))
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/2012 Misc", typed: "2012 Misc", exists: year), .failure(.invalid))
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/2012", typed: "2012/Day", exists: { _ in true }), .failure(.invalid))
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/2012 Misc", typed: "Photos", exists: { $0 == "Photos" }), .failure(.unchanged))
+        XCTAssertEqual(FolderInto.placement(folder: "Photos/_Review", typed: "2012", exists: year), .failure(.invalid))
+        XCTAssertEqual(
+            FolderInto.message(for: .taken, name: "2012 Misc", parent: "Photos/2012"),
+            "A folder named 2012 Misc is already in Photos/2012."
+        )
+        XCTAssertEqual(
+            FolderInto.message(for: .unchanged, name: "2012 Misc", parent: "Photos"),
+            "2012 Misc is already in that folder."
+        )
+        XCTAssertEqual(FolderInto.message(for: .empty, name: "2012 Misc", parent: ""), "Type the folder it should move into.")
+        XCTAssertEqual(FolderInto.message(for: .missing, name: "2012 Misc", parent: "Photos/1999"), "That folder is not in the library.")
+        XCTAssertEqual(
+            FolderInto.mergeNotice(name: "2010-07-05", destination: "Photos/2010/2010-07-05", moved: 2, stayed: 0),
+            "Merged 2 files into Photos/2010/2010-07-05."
+        )
+        XCTAssertEqual(
+            FolderInto.mergeNotice(name: "2010-07-05", destination: "Photos/2010/2010-07-05", moved: 2, stayed: 1),
+            "Merged 2 files into Photos/2010/2010-07-05. 1 stayed."
+        )
         XCTAssertEqual(FolderRename.keptMessage(relative: "Photos"), "Photos stays at the top of the library.")
         XCTAssertEqual(FolderRename.keptMessage(relative: "Photos/_Removed"), "That folder keeps its name.")
         XCTAssertEqual(

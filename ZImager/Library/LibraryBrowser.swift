@@ -588,6 +588,8 @@ enum FolderMove {
         var moved = 0
         var stayed = 0
         var directories: [String] = []
+        /// Where each file was, for the ones that moved.
+        var left: [String] = []
         /// Where each file is after the step. A failed move is left out.
         var placed: [String] = []
     }
@@ -718,6 +720,7 @@ enum FolderMove {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try FileManager.default.moveItem(at: source, to: claimed)
                 outcome.moved += 1
+                outcome.left.append(item.sourceRel)
                 outcome.placed.append(item.destDir + "/" + claimed.lastPathComponent)
                 if !seen.contains(item.destDir) {
                     seen.append(item.destDir)
@@ -834,14 +837,25 @@ final class LibraryBrowser {
     var contentQuery = ""
     /// Replaces the photo grid while set, including an empty list.
     private(set) var contentHits: [LibraryAsset]?
+    /// True while a content search is waiting on the helper. The index bar becomes indeterminate.
+    private(set) var contentSearchBusy = false
+    /// Names from this Mac that match the text in the search field.
+    private(set) var contentSuggestions: [String] = []
+    /// One refresh is skipped after a click, so the chosen name does not open the list again.
+    @ObservationIgnored private var suppressContentSuggestions = false
     /// Stays on after the photo grid has been shown, so a server switch keeps indexing.
     @ObservationIgnored private var contentIndexEnabled = false
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var indexGeneration = 0
+    /// Catalog pages still waiting to be written. A library rescan does not block them.
+    @ObservationIgnored private var activityDrain: Task<Void, Never>?
+    @ObservationIgnored private var activityGeneration = 0
+    @ObservationIgnored private var activityDrainDepth = 0
     @ObservationIgnored private var indexSpace: ContentSpace?
     /// True while Clean is deleting empty folders, or leftover catalog rows are being dropped.
     private(set) var cleanBusy = false
     /// True while Rescan is walking the displayed folder.
+    /// A move, a date, and a file rename do not wait on this.
     private(set) var rescanBusy = false
     /// True while Move to Folder is moving the current batch, or a folder rename is writing the catalog.
     private(set) var moveBusy = false
@@ -1003,6 +1017,9 @@ final class LibraryBrowser {
         indexGeneration += 1
         indexTask?.cancel()
         indexTask = nil
+        activityGeneration += 1
+        activityDrain?.cancel()
+        activityDrain = nil
         self.client = client
         session.use(client)
         rows = []
@@ -1040,6 +1057,9 @@ final class LibraryBrowser {
         indexMeter = nil
         contentQuery = ""
         contentHits = nil
+        contentSearchBusy = false
+        contentSuggestions = []
+        suppressContentSuggestions = false
         indexSpace = nil
         mergeBusy = false
         rescanMeter = nil
@@ -1061,6 +1081,10 @@ final class LibraryBrowser {
         fetchedDuplicateThumbs = []
         if contentIndexEnabled {
             ensureContentIndex()
+        }
+        if LibraryActivity.hasWork(root: libraryRoot) {
+            let generation = activityGeneration
+            activityDrain = Task { await drainActivities(generation: generation) }
         }
     }
 
@@ -1096,7 +1120,37 @@ final class LibraryBrowser {
 
     func clearContentSearch() {
         contentQuery = ""
+        contentSuggestions = []
         dismissContentHits()
+    }
+
+    /// Fills the list under the search field from the names macOS currently provides.
+    func refreshContentSuggestions() {
+        if suppressContentSuggestions {
+            suppressContentSuggestions = false
+            contentSuggestions = []
+            return
+        }
+        let typed = contentQuery
+        guard typed.contains(where: { !$0.isWhitespace }) else {
+            contentSuggestions = []
+            return
+        }
+        if indexSpace == nil {
+            indexSpace = VisionTaxonomy.load()
+        }
+        guard let labels = indexSpace?.labels else {
+            contentSuggestions = []
+            return
+        }
+        contentSuggestions = ContentSuggest.matches(labels: labels, typed: typed)
+    }
+
+    /// Puts a suggested name into the field. The list closes until the text changes again.
+    func chooseContentSuggestion(_ name: String) {
+        suppressContentSuggestions = true
+        contentQuery = name
+        contentSuggestions = []
     }
 
     /// Folder changes return to the catalog page. The typed words stay in the field.
@@ -1114,6 +1168,8 @@ final class LibraryBrowser {
             dismissContentHits()
             return
         }
+        contentSearchBusy = true
+        defer { contentSearchBusy = false }
         if indexSpace == nil {
             indexSpace = await Task.detached(priority: .utility) {
                 VisionTaxonomy.load()
@@ -2159,7 +2215,7 @@ final class LibraryBrowser {
     /// `subfolder` creates that folder inside the folder on screen. Otherwise it is created under Photos.
     func moveSelected(to typed: String, subfolder: Bool = false) async {
         guard !isMirror else { return }
-        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else { return }
+        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy else { return }
         guard let name = FolderMove.folderName(typed) else {
             notice = "Type a folder name."
             return
@@ -2199,6 +2255,8 @@ final class LibraryBrowser {
             }.value
             outcome.moved += step.moved
             outcome.stayed += step.stayed
+            outcome.left.append(contentsOf: step.left)
+            outcome.placed.append(contentsOf: step.placed)
             for dir in step.directories where !outcome.directories.contains(dir) {
                 outcome.directories.append(dir)
             }
@@ -2209,6 +2267,21 @@ final class LibraryBrowser {
             refreshFolderTree(for: outcome.directories)
         }
         let done = FolderMove.finishedNotice(name: name, outcome: outcome)
+        // The library walk keeps its place. These paths are recorded and written between its files.
+        if rescanBusy {
+            guard outcome.moved > 0 else {
+                notice = done
+                return
+            }
+            LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
+            await drainActivities()
+            let waiting = LibraryActivity.hasWork(root: libraryRoot)
+            let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
+            resetFolderPages()
+            await reload(media: "photo")
+            notice = line
+            return
+        }
         let prefixes = FolderMove.rescanPrefixes(displayFolder: displayFolder, destinations: outcome.directories)
         await rescanMovedFolders(prefixes, notice: done)
     }
@@ -2216,7 +2289,7 @@ final class LibraryBrowser {
     /// Writes the typed date on every selected file and moves each one into its date folder.
     func setCaptureDate(_ text: String) async {
         guard !isMirror else { return }
-        guard !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy, !moveBusy, !mergeBusy else { return }
+        guard !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !moveBusy, !mergeBusy else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let wire = LibraryItemMenu.captureRequest(trimmed) else {
             notice = "The date was not saved. Use YYYY-MM-DD or a four-digit year."
@@ -3007,6 +3080,7 @@ final class LibraryBrowser {
         if announce {
             finishRescan(generation: generation, notice: rescanFinishedNotice(added: status.added, removed: status.removed))
         }
+        await drainActivities()
         return true
     }
 
@@ -3057,6 +3131,7 @@ final class LibraryBrowser {
                 if announce {
                     finishRescan(generation: generation, notice: rescanFinishedNotice(added: status.added, removed: status.removed))
                 }
+                await drainActivities()
                 return true
             case .unsupported:
                 if announce {
@@ -3085,6 +3160,25 @@ final class LibraryBrowser {
             rescanMeter = TouchupMeter(title: title, done: status.done, total: status.total, fraction: fraction)
         } else {
             rescanMeter = TouchupMeter(title: title, done: status.done, total: 0, fraction: nil)
+        }
+    }
+
+    /// Writes queued catalog pages. A running library scan takes each page at its next file.
+    /// A second caller leaves the pages for the drain that is already in progress.
+    private func drainActivities(generation: Int? = nil) async {
+        let token = generation ?? activityGeneration
+        activityDrainDepth += 1
+        if activityDrainDepth > 1 {
+            activityDrainDepth -= 1
+            return
+        }
+        defer { activityDrainDepth -= 1 }
+        while token == activityGeneration, !Task.isCancelled {
+            guard let page = LibraryActivity.load(root: libraryRoot).first else { return }
+            let call = await client.startFolderPageRescan(prefix: page.prefix, paths: page.paths)
+            guard token == activityGeneration, !Task.isCancelled else { return }
+            guard case .status(let status) = call, status.applied, status.runState == "completed" else { return }
+            LibraryActivity.remove(paths: page.paths, root: libraryRoot)
         }
     }
 
@@ -4383,6 +4477,136 @@ final class LibraryBrowser {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
+    /// Moves the open folder into an existing folder. The name stays.
+    /// `Photos/2012 Misc` typed as `2012` lands at `Photos/2012/2012 Misc`.
+    /// A library rescan keeps running. The catalog update is one prefix rewrite, so each photo keeps its id.
+    /// The folder moves back when the helper refuses. A lost reply leaves the new place.
+    func moveCurrentFolder(into typed: String, merge: Bool = false) async {
+        guard !isMirror else { return }
+        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy else { return }
+        let folder = displayFolder
+        guard FolderRename.catalogAllows(folder) else {
+            notice = FolderRename.keptMessage(relative: folder)
+            return
+        }
+        let name = (folder as NSString).lastPathComponent
+        let place: FolderInto.Place
+        switch FolderInto.placement(folder: folder, typed: typed, exists: { relative in
+            FolderInto.isDirectory(libraryRoot: libraryRoot, relative: relative)
+        }) {
+        case .failure(.taken) where merge:
+            let parent: String
+            if case .success(let found) = FolderInto.holdingFolder(typed) {
+                parent = found
+            } else {
+                notice = "That folder cannot hold this one."
+                return
+            }
+            let destination = parent == DisplayFolder.root ? "\(DisplayFolder.root)/\(name)" : parent + "/" + name
+            await mergeCurrentFolder(from: folder, into: destination, name: name)
+            return
+        case .failure(let problem):
+            let parent: String
+            if case .success(let found) = FolderInto.holdingFolder(typed) {
+                parent = found
+            } else {
+                parent = ""
+            }
+            notice = FolderInto.message(for: problem, name: name, parent: parent)
+            return
+        case .success(let found):
+            place = found
+        }
+        guard let source = FolderRename.libraryDirectory(libraryRoot: libraryRoot, relative: folder),
+              let parentURL = FolderInto.directoryURL(libraryRoot: libraryRoot, relative: place.parent) else {
+            notice = "The folder could not be moved."
+            return
+        }
+        let destURL = parentURL.appendingPathComponent(place.name, isDirectory: true)
+        guard case .success = FolderInto.moveDirectory(from: source, to: destURL) else {
+            notice = "The folder could not be moved."
+            return
+        }
+        moveBusy = true
+        notice = "Moving \(place.name) into \(place.parent)…"
+        defer { moveBusy = false }
+        switch await followRenamedFolder(from: folder, to: place.destination) {
+        case .updated:
+            await adoptMovedFolder(from: folder, to: place.destination)
+            notice = "Moved \(place.name) into \(place.parent)."
+        case .unsettled:
+            await adoptMovedFolder(from: folder, to: place.destination)
+            notice = "Moved \(place.name) into \(place.parent). The catalog may still be catching up."
+        case .restore:
+            if FolderInto.putBack(from: destURL, to: source) {
+                notice = "The folder stayed as it is. The catalog could not follow the move."
+            } else {
+                await adoptMovedFolder(from: folder, to: place.destination)
+                notice = "Moved \(place.name) into \(place.parent). The catalog could not follow the move."
+            }
+        }
+    }
+
+    /// Moves the photos into a folder that already has this name. A matching file name gets -2, then -3.
+    /// A file that cannot move stays in the source folder. The source folder stays so Clean can delete it.
+    private func mergeCurrentFolder(from folder: String, into destination: String, name: String) async {
+        guard let plan = FolderInto.filesToMerge(libraryRoot: libraryRoot, source: folder, destination: destination) else {
+            notice = "The folder could not be moved."
+            return
+        }
+        moveBusy = true
+        var outcome = FolderMove.Outcome()
+        let root = libraryRoot
+        let total = plan.files.count
+        for (index, file) in plan.files.enumerated() {
+            notice = "Moving \(index + 1) of \(total) into \(destination)."
+            await Task.yield()
+            let step = await Task.detached(priority: .userInitiated) {
+                FolderMove.perform(libraryRoot: root, items: [(file.sourceRel, file.destDir)])
+            }.value
+            outcome.moved += step.moved
+            outcome.stayed += step.stayed
+            outcome.left.append(contentsOf: step.left)
+            outcome.placed.append(contentsOf: step.placed)
+            for dir in step.directories where !outcome.directories.contains(dir) {
+                outcome.directories.append(dir)
+            }
+        }
+        outcome.stayed += plan.blocked
+        moveBusy = false
+        if outcome.moved > 0 {
+            var directories = outcome.directories
+            if !directories.contains(folder) { directories.append(folder) }
+            refreshFolderTree(for: directories)
+        }
+        let done = FolderInto.mergeNotice(name: name, destination: destination, moved: outcome.moved, stayed: outcome.stayed)
+        if rescanBusy {
+            guard outcome.moved > 0 else {
+                notice = done
+                return
+            }
+            LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
+            await drainActivities()
+            let waiting = LibraryActivity.hasWork(root: libraryRoot)
+            let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
+            resetFolderPages()
+            await reload(media: "photo")
+            notice = line
+            return
+        }
+        guard outcome.moved > 0 else {
+            notice = done
+            return
+        }
+        await rescanMovedFolders([folder, destination], notice: done)
+    }
+
+    /// The open folder follows a move into another parent. The tree rereads both parents.
+    private func adoptMovedFolder(from oldRel: String, to newRel: String) async {
+        await adoptRenamedCatalogFolder(from: oldRel, to: newRel)
+        refreshFolderTree(for: [oldRel, newRel])
+    }
+
     /// Gives one folder under Photos a new name. The catalog keeps each photo's id.
     /// Videos and photos are the same catalog rows. The folder moves back when the helper
     /// refuses the new name. A lost reply leaves the new name in place.
@@ -4542,7 +4766,7 @@ final class LibraryBrowser {
     /// A folder rescan is not used, because that inserts a second row for the new name.
     func rename(_ asset: LibraryAsset, to typed: String) {
         guard !isMirror else { return }
-        guard !mergeBusy, !moveBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
+        guard !mergeBusy, !moveBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy else {
             notice = "An export is already running."
             return
         }

@@ -56,6 +56,45 @@ enum ContentIndexPlan {
     }
 }
 
+/// Names the Mac currently offers for a photo search.
+/// The words are not stored in the app. `VisionTaxonomy.load` reads them from macOS, so a later system list appears on its own.
+enum ContentSuggest {
+    static func matches(labels: [String], typed: String) -> [String] {
+        let raw = typed.drop(while: { $0.isWhitespace })
+        guard !raw.isEmpty else { return [] }
+        let pieces = fragments(String(raw).lowercased())
+        guard let prefix = pieces.last else { return [] }
+        let required = pieces.dropLast().filter { $0.count >= 2 }
+        var hits: [String] = []
+        for label in labels {
+            if label == VisionTaxonomy.unclassified { continue }
+            let parts = ContentQuery.tokens(label)
+            guard !parts.isEmpty else { continue }
+            guard required.allSatisfy({ parts.contains($0) }) else { continue }
+            if prefix.isEmpty || parts.contains(where: { $0.hasPrefix(prefix) }) {
+                hits.append(label.replacingOccurrences(of: "_", with: " "))
+            }
+        }
+        return hits
+    }
+
+    /// Words already typed, then the fragment still being typed. A trailing space leaves that fragment empty.
+    private static func fragments(_ text: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        for scalar in text.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                current.unicodeScalars.append(scalar)
+            } else if !current.isEmpty {
+                words.append(current)
+                current = ""
+            }
+        }
+        words.append(current)
+        return words
+    }
+}
+
 enum ContentIndexCopy {
     static var helperUpdate: String {
         "This server's helper needs the \(HelperRelease.version) update. Stop that helper, then use Update Helper. The mirror needs the same update after its helper is stopped."

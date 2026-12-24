@@ -1747,6 +1747,207 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(queryValue("media", try XCTUnwrap(harness.fake.urls.first)), "video")
         XCTAssertEqual(harness.browser.notice, "Moved to Photos/_Removed.")
     }
+
+    func testMoveCurrentFolderNestsItAndKeepsTheName() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-into-\(UUID().uuidString)", isDirectory: true)
+        let misc = root.appendingPathComponent("Photos/2012 Misc", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/2012", isDirectory: true)
+        try FileManager.default.createDirectory(at: misc, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: year, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = misc.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: photo)
+        try Data("b".utf8).write(to: year.appendingPathComponent("b.jpg"))
+        let fake = GridFakeListener()
+        fake.enqueue(.success(HelperResponse(status: 200, body: Data(#"{"renamed":4353}"#.utf8))))
+        enqueueEmptyFolderPages(fake)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2012 Misc"
+        await browser.moveCurrentFolder(into: "2012")
+        let dest = root.appendingPathComponent("Photos/2012/2012 Misc/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: dest), Data("a".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        XCTAssertEqual(try Data(contentsOf: year.appendingPathComponent("b.jpg")), Data("b".utf8))
+        XCTAssertEqual(browser.displayFolder, "Photos/2012/2012 Misc")
+        XCTAssertEqual(browser.notice, "Moved 2012 Misc into Photos/2012.")
+        XCTAssertFalse(browser.moveBusy)
+        XCTAssertEqual(browser.folderTreeParents, ["Photos", "Photos/2012"])
+        XCTAssertTrue(fake.paths.contains("/v1/folders/rename"))
+        let body = try JSONDecoder().decode(RenameBody.self, from: fake.bodies[0])
+        XCTAssertEqual(body.from, "Photos/2012 Misc")
+        XCTAssertEqual(body.to, "Photos/2012/2012 Misc")
+        XCTAssertFalse(LibraryActivity.hasWork(root: root))
+    }
+
+    func testMoveCurrentFolderSaysWhenTheDestinationIsMissing() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-into-missing-\(UUID().uuidString)", isDirectory: true)
+        let misc = root.appendingPathComponent("Photos/2012 Misc", isDirectory: true)
+        try FileManager.default.createDirectory(at: misc, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = misc.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: photo)
+        let fake = GridFakeListener()
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2012 Misc"
+        await browser.moveCurrentFolder(into: "1999")
+        XCTAssertEqual(try Data(contentsOf: photo), Data("a".utf8))
+        XCTAssertEqual(browser.displayFolder, "Photos/2012 Misc")
+        XCTAssertEqual(browser.notice, "That folder is not in the library.")
+        XCTAssertTrue(fake.paths.isEmpty)
+    }
+
+    func testMoveCurrentFolderMovesBackWhenTheHelperRefuses() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-into-restore-\(UUID().uuidString)", isDirectory: true)
+        let misc = root.appendingPathComponent("Photos/2012 Misc", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/2012", isDirectory: true)
+        try FileManager.default.createDirectory(at: misc, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: year, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = misc.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: photo)
+        let fake = GridFakeListener()
+        fake.enqueue(.success(HelperResponse(status: 404, body: Data("404 page not found".utf8))))
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2012 Misc"
+        await browser.moveCurrentFolder(into: "Photos/2012")
+        XCTAssertEqual(try Data(contentsOf: photo), Data("a".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/2012/2012 Misc").path))
+        XCTAssertEqual(browser.displayFolder, "Photos/2012 Misc")
+        XCTAssertEqual(browser.notice, "The folder stayed as it is. The catalog could not follow the move.")
+        XCTAssertEqual(fake.paths, ["/v1/folders/rename"])
+        XCTAssertFalse(browser.moveBusy)
+    }
+
+    func testMoveCurrentFolderKeepsTheNewPlaceWhenTheHelperNeverAnswers() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-into-quiet-\(UUID().uuidString)", isDirectory: true)
+        let misc = root.appendingPathComponent("Photos/2012 Misc", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/2012", isDirectory: true)
+        try FileManager.default.createDirectory(at: misc, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: year, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = misc.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: photo)
+        let fake = GridFakeListener()
+        fake.enqueue(.failure(URLError(.timedOut)))
+        fake.enqueue(.failure(URLError(.timedOut)))
+        enqueueEmptyFolderPages(fake)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2012 Misc"
+        await browser.moveCurrentFolder(into: "2012")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/2012/2012 Misc/a.jpg")), Data("a".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        XCTAssertEqual(browser.displayFolder, "Photos/2012/2012 Misc")
+        XCTAssertEqual(browser.notice, "Moved 2012 Misc into Photos/2012. The catalog may still be catching up.")
+        XCTAssertEqual(fake.paths.filter { $0 == "/v1/folders/rename" }.count, 2)
+    }
+
+    func testMergeCurrentFolderMovesPhotosIntoTheExistingFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-merge-\(UUID().uuidString)", isDirectory: true)
+        let source = root.appendingPathComponent("Photos/2010-07-05", isDirectory: true)
+        let destination = root.appendingPathComponent("Photos/2010/2010-07-05", isDirectory: true)
+        let nested = source.appendingPathComponent("event", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kept = destination.appendingPathComponent("a.jpg")
+        let moving = source.appendingPathComponent("a.jpg")
+        let other = source.appendingPathComponent("b.jpg")
+        let inside = nested.appendingPathComponent("c.jpg")
+        try Data("kept".utf8).write(to: kept)
+        try Data("moving".utf8).write(to: moving)
+        try Data("other".utf8).write(to: other)
+        try Data("inside".utf8).write(to: inside)
+        try Data("junk".utf8).write(to: source.appendingPathComponent("Thumbs.db"))
+        try FileManager.default.createSymbolicLink(
+            at: source.appendingPathComponent("link.jpg"),
+            withDestinationURL: moving
+        )
+        let applied = Data(#"{"prefix":"Photos/2010-07-05","runState":"completed","phase":"","done":1,"total":1,"added":0,"removed":1,"applied":true}"#.utf8)
+        let fake = GridFakeListener()
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2010-07-05"
+        await browser.moveCurrentFolder(into: "2010", merge: true)
+        XCTAssertEqual(try Data(contentsOf: kept), Data("kept".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a-2.jpg")), Data("moving".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("b.jpg")), Data("other".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("event/c.jpg")), Data("inside".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: moving.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inside.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("Thumbs.db")), Data("junk".utf8))
+        let link = try source.appendingPathComponent("link.jpg").resourceValues(forKeys: [.isSymbolicLinkKey])
+        XCTAssertEqual(link.isSymbolicLink, true)
+        XCTAssertEqual(browser.displayFolder, "Photos/2010-07-05")
+        XCTAssertEqual(browser.notice, "Merged 3 files into Photos/2010/2010-07-05. 1 stayed.")
+        XCTAssertFalse(browser.moveBusy)
+        XCTAssertEqual(fake.paths.filter { $0 == "/v1/folders/rescan" }.count, 2)
+    }
+
+    func testMoveCurrentFolderLeavesBothFoldersWhenMergeIsOff() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-merge-off-\(UUID().uuidString)", isDirectory: true)
+        let source = root.appendingPathComponent("Photos/2010-07-05", isDirectory: true)
+        let destination = root.appendingPathComponent("Photos/2010/2010-07-05", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = source.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: photo)
+        try Data("kept".utf8).write(to: destination.appendingPathComponent("a.jpg"))
+        let fake = GridFakeListener()
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2010-07-05"
+        await browser.moveCurrentFolder(into: "2010")
+        XCTAssertEqual(try Data(contentsOf: photo), Data("a".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a.jpg")), Data("kept".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("a-2.jpg").path))
+        XCTAssertEqual(browser.notice, "A folder named 2010-07-05 is already in Photos/2010.")
+        XCTAssertTrue(fake.paths.isEmpty)
+    }
 }
 
 private struct RenameBody: Decodable {
