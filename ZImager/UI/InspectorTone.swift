@@ -122,7 +122,7 @@ struct InspectorTone: View {
                         .buttonStyle(LibraryPushButtonStyle())
                         .disabled(model.proxy == nil && !model.showsVideo)
                         .accessibilityIdentifier("Auto")
-                        .help("Sets Exposure, Contrast, Highlights, Shadows, Whites, and Blacks from this photograph.")
+                        .help("Sets the Spectrum handles from this photograph and clears the six basic sliders. A color cast stays.")
                     Button("Reset") { model.resetPhoto() }
                         .buttonStyle(LibraryPushButtonStyle())
                         .disabled(!model.canResetPhoto)

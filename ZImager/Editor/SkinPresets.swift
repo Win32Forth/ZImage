@@ -40,10 +40,12 @@ nonisolated enum EyedropperCopy {
     static let skin = "Skin"
     static let presetMenu = "Skin preset"
     static let hint = "Click the image to sample."
+    static let autoColor = "Auto Color"
+    static let autoColorHelp = "Pulls each channel's middle toward the average of the three. A color cast changes. Temperature, Tint, and Auto stay."
     static let varied = "varied sample"
     static let whiteHistory = "White"
 
     static var userFacing: [String] {
-        [panel, tool, toolHelp, white, skin, presetMenu, hint, varied, whiteHistory] + SkinPresets.all.map(\.label)
+        [panel, tool, toolHelp, white, skin, presetMenu, hint, autoColor, autoColorHelp, varied, whiteHistory] + SkinPresets.all.map(\.label)
     }
 }

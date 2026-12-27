@@ -695,6 +695,7 @@ nonisolated enum Touchup {
         plain.spectrumLow = 0
         plain.spectrumMid = 0.5
         plain.spectrumHigh = 1
+        plain.colorLevels = .identity
         let scale = min(1, 160 / longSide)
         let small = shaped.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let toned = TonePipeline.apply(

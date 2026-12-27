@@ -858,7 +858,16 @@ final class LibraryBrowser {
     /// A move, a date, and a file rename do not wait on this.
     private(set) var rescanBusy = false
     /// True while Move to Folder is moving the current batch, or a folder rename is writing the catalog.
+    /// A folder that has already landed on disk does not keep this set. The catalog follow waits on the library scan.
     private(set) var moveBusy = false
+    /// The folder typed in Move to Folder. A folder change keeps it.
+    var moveFolderText = ""
+    /// Moves the open folder. A folder change keeps the check.
+    var moveOpenFolder = false
+    /// Merges into an existing folder of the same name. Kept with the check above.
+    var mergeOpenFolder = false
+    /// Creates the typed folder inside the one on screen.
+    var moveSubfolder = false
     /// True while the merged TIFF is being written. The preview does not set this.
     private(set) var mergeBusy = false
     /// True while Build previews is storing previews for the folder on screen.
@@ -4527,16 +4536,17 @@ final class LibraryBrowser {
             notice = "The folder could not be moved."
             return
         }
-        moveBusy = true
-        notice = "Moving \(place.name) into \(place.parent)…"
-        defer { moveBusy = false }
+        // The directory is already in place. The catalog write can wait behind the library scan.
+        // Move to Folder stays available for the next folder while that write is outstanding.
+        let moved = "Moved \(place.name) into \(place.parent)."
+        notice = moved
         switch await followRenamedFolder(from: folder, to: place.destination) {
         case .updated:
             await adoptMovedFolder(from: folder, to: place.destination)
-            notice = "Moved \(place.name) into \(place.parent)."
+            notice = moved
         case .unsettled:
             await adoptMovedFolder(from: folder, to: place.destination)
-            notice = "Moved \(place.name) into \(place.parent). The catalog may still be catching up."
+            notice = moved + " The catalog may still be catching up."
         case .restore:
             if FolderInto.putBack(from: destURL, to: source) {
                 notice = "The folder stayed as it is. The catalog could not follow the move."

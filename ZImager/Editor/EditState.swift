@@ -46,6 +46,8 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
     var spectrumLow: Double = 0
     var spectrumMid: Double = 0.5
     var spectrumHigh: Double = 1
+    /// Per-channel Levels from Auto Color. Identity leaves the cast alone.
+    var colorLevels: ColorLevels = .identity
     /// −1...1. Negative darkens the edges. Positive lightens them. Zero omits the vignette.
     var vignetteAmount: Double = 0
     /// 0...1. How far from the center the vignette starts. The default is the middle.
@@ -83,6 +85,7 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
         spectrumLow: Double = 0,
         spectrumMid: Double = 0.5,
         spectrumHigh: Double = 1,
+        colorLevels: ColorLevels = .identity,
         vignetteAmount: Double = 0,
         vignetteMidpoint: Double = 0.5,
         vignetteRoundness: Double = 0,
@@ -110,6 +113,7 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
         self.spectrumLow = spectrumLow
         self.spectrumMid = spectrumMid
         self.spectrumHigh = spectrumHigh
+        self.colorLevels = colorLevels
         self.vignetteAmount = vignetteAmount
         self.vignetteMidpoint = vignetteMidpoint
         self.vignetteRoundness = vignetteRoundness
@@ -139,6 +143,7 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
         case spectrumLow
         case spectrumMid
         case spectrumHigh
+        case colorLevels
         case vignetteAmount
         case vignetteMidpoint
         case vignetteRoundness
@@ -169,6 +174,7 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
         spectrumLow = try container.decodeIfPresent(Double.self, forKey: .spectrumLow) ?? 0
         spectrumMid = try container.decodeIfPresent(Double.self, forKey: .spectrumMid) ?? 0.5
         spectrumHigh = try container.decodeIfPresent(Double.self, forKey: .spectrumHigh) ?? 1
+        colorLevels = try container.decodeIfPresent(ColorLevels.self, forKey: .colorLevels) ?? .identity
         vignetteAmount = try container.decodeIfPresent(Double.self, forKey: .vignetteAmount) ?? 0
         vignetteMidpoint = try container.decodeIfPresent(Double.self, forKey: .vignetteMidpoint) ?? 0.5
         vignetteRoundness = try container.decodeIfPresent(Double.self, forKey: .vignetteRoundness) ?? 0
@@ -199,6 +205,7 @@ nonisolated struct ToneState: Codable, Equatable, Sendable {
         try container.encode(spectrumLow, forKey: .spectrumLow)
         try container.encode(spectrumMid, forKey: .spectrumMid)
         try container.encode(spectrumHigh, forKey: .spectrumHigh)
+        try container.encode(colorLevels, forKey: .colorLevels)
         try container.encode(vignetteAmount, forKey: .vignetteAmount)
         try container.encode(vignetteMidpoint, forKey: .vignetteMidpoint)
         try container.encode(vignetteRoundness, forKey: .vignetteRoundness)

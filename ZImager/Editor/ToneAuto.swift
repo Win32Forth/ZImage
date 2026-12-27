@@ -1,136 +1,229 @@
 import Foundation
 
-/// Sets the six basic tone sliders from a photograph's luminance.
-/// Texture, details, clarity, dehaze, vignette, the curve, color, and the other sliders stay as they are.
+/// One channel of Auto Color. Black and white are display tone, 0...1.
+/// Gamma is the Photoshop slider: a value above 1 lightens that channel.
+nonisolated struct ChannelLevels: Codable, Equatable, Sendable {
+    var black: Double = 0
+    var gamma: Double = 1
+    var white: Double = 1
+
+    static let identity = ChannelLevels()
+
+    var isIdentity: Bool {
+        black <= 0.0005 && white >= 0.9995 && abs(gamma - 1) <= 0.01
+    }
+
+    /// Display-tone output for a display-tone input.
+    func map(_ input: Double) -> Double {
+        if input <= black { return 0 }
+        if input >= white { return 1 }
+        let span = max(white - black, 1e-6)
+        let normalized = min(1, max(0, (input - black) / span))
+        let power = 1 / min(9.99, max(0.1, gamma))
+        return pow(normalized, power)
+    }
+}
+
+/// Per-channel Levels row for Auto Color. Identity leaves the cast alone.
+nonisolated struct ColorLevels: Codable, Equatable, Sendable {
+    var red: ChannelLevels = .identity
+    var green: ChannelLevels = .identity
+    var blue: ChannelLevels = .identity
+
+    static let identity = ColorLevels()
+
+    var isIdentity: Bool {
+        red.isIdentity && green.isIdentity && blue.isIdentity
+    }
+}
+
+/// Levels Auto for the photograph before the current tone.
+///
+/// The numbers follow PhotoCraft's Levels default Auto (`brightness_contrast`)
+/// and its Auto Color median gamma (`Kind::Color` in the same file).
+/// Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+/// MIT OR Apache-2.0. https://github.com/storytold/photocraft
+/// The notice is in Acknowledgements.txt. This file is a Swift rewrite, not their source.
 nonisolated enum ToneAuto {
+    /// Composite Levels row. Black and white are 8-bit input levels. Gamma is the
+    /// Photoshop slider: a value above 1 lightens. The row is the same for red, green,
+    /// and blue, so a color cast stays.
     struct Levels: Equatable, Sendable {
         var black: Double
-        var shadow: Double
-        var mid: Double
-        var highlight: Double
+        var gamma: Double
         var white: Double
     }
 
-    /// Percentiles of perceptual luminance. `rgba` is tightly packed sRGB, 4 bytes a pixel.
+    /// The most either input may move in from the end. A contrast gain of about 1.25.
+    private static let contrastMargin = 25.5
+    private static let luma = [0.299, 0.587, 0.114]
+
+    /// Three channel histograms of packed sRGB. Transparent pixels are skipped.
+    /// Fewer than 32 opaque pixels returns nil, so Auto leaves the sliders alone.
     static func levels(rgba: [UInt8]) -> Levels? {
+        guard let channels = histograms(rgba) else { return nil }
+        return brightnessContrast(channels: channels)
+    }
+
+    /// Auto Color. Each channel's 0.1 percent ends, then a gamma that moves that
+    /// channel's median toward the average of the three medians. The cast changes.
+    static func colorLevels(rgba: [UInt8]) -> ColorLevels? {
+        guard let channels = histograms(rgba) else { return nil }
+        let medians = channels.map(median)
+        let target = (medians[0] + medians[1] + medians[2]) / 3
+        func row(_ histogram: [Int], median: Double) -> ChannelLevels {
+            let ends = clipPoints(histogram)
+            let span = max(ends.white - ends.black, 1e-3)
+            let placed = min(0.98, max(0.02, (median - ends.black) / span))
+            let want = min(0.98, max(0.02, (target - ends.black) / span))
+            let gamma = min(9.99, max(0.1, log(placed) / log(want)))
+            return ChannelLevels(black: ends.black, gamma: gamma, white: ends.white)
+        }
+        return ColorLevels(
+            red: row(channels[0], median: medians[0]),
+            green: row(channels[1], median: medians[1]),
+            blue: row(channels[2], median: medians[2])
+        )
+    }
+
+    /// Clears the six basic sliders and writes the Levels row onto the Spectrum handles.
+    /// The sample is the picture before the current tone, so a leftover Exposure would
+    /// apply the correction twice. Texture, details, clarity, dehaze, color, the curve,
+    /// and the vignette stay.
+    static func applying(_ levels: Levels, to tone: ToneState) -> ToneState {
+        var next = tone
+        next.exposureEV = 0
+        next.brightness = 0
+        next.contrast = 0
+        next.highlights = 0
+        next.shadows = 0
+        next.whites = 0
+        next.blacks = 0
+        let low = levels.black / 255
+        let high = max(low, levels.white / 255)
+        // Spectrum's middle handle is the input that becomes middle gray.
+        // Photoshop gamma g is Core Image power 1/g, which sits the handle at 0.5^g.
+        let placed = pow(0.5, levels.gamma)
+        let mid = low + placed * (high - low)
+        next.spectrumLow = low
+        next.spectrumHigh = high
+        next.spectrumMid = min(max(low + SpectrumLevels.gap, mid), high - SpectrumLevels.gap)
+        return next
+    }
+
+    /// Writes the per-channel rows and leaves Spectrum, the sliders, Temperature, and Tint.
+    /// The sample is the picture before the current tone, so a second press replaces this row.
+    static func applyingColor(_ levels: ColorLevels, to tone: ToneState) -> ToneState {
+        var next = tone
+        next.colorLevels = levels
+        return next
+    }
+
+    /// Contrast moves both ends in by one margin, and only as far as the emptier end
+    /// allows, capped at `contrastMargin`. An image that already reaches either end
+    /// keeps 0 and 255. Brightness then moves the mean halfway, in log terms, toward
+    /// middle gray. Samples on or outside the inputs do not count.
+    private static func brightnessContrast(channels: [[Int]]) -> Levels {
+        var pooled = [Int](repeating: 0, count: 256)
+        for channel in channels {
+            for level in 0..<256 {
+                pooled[level] += channel[level]
+            }
+        }
+        let margin: Double
+        if let ends = clipBins(pooled) {
+            margin = min(Double(min(ends.low, 255 - ends.high)), contrastMargin)
+        } else {
+            margin = 0
+        }
+        let inBlack = margin.rounded(.down)
+        let inWhite = (255 - margin).rounded(.down)
+        var weighted = 0.0
+        var weights = 0.0
+        for (channel, weight) in zip(channels, luma) {
+            var sum = 0.0
+            var samples = 0.0
+            for level in 0..<256 {
+                let value = Double(level)
+                if value > inBlack, value < inWhite {
+                    let count = Double(channel[level])
+                    sum += value * count
+                    samples += count
+                }
+            }
+            if samples > 0 {
+                weighted += weight * sum / samples
+                weights += weight
+            }
+        }
+        guard weights > 0 else {
+            return Levels(black: inBlack, gamma: 1, white: inWhite)
+        }
+        let mean = (weighted / weights - inBlack) / (inWhite - inBlack)
+        let target = (mean * 0.5).squareRoot()
+        let raw = (mean > 0 && mean < 1) ? min(9.99, max(0.1, log(mean) / log(target))) : 1
+        let gamma = (raw * 100).rounded() / 100
+        return Levels(black: inBlack, gamma: gamma, white: inWhite)
+    }
+
+    private static func histograms(_ rgba: [UInt8]) -> [[Int]]? {
         guard rgba.count >= 8, rgba.count.isMultiple(of: 4) else { return nil }
-        var histogram = [Int](repeating: 0, count: 256)
+        var red = [Int](repeating: 0, count: 256)
+        var green = [Int](repeating: 0, count: 256)
+        var blue = [Int](repeating: 0, count: 256)
         var total = 0
         var index = 0
         while index + 3 < rgba.count {
-            let alpha = rgba[index + 3]
-            if alpha > 0 {
-                let luma = (54 * Int(rgba[index]) + 183 * Int(rgba[index + 1]) + 19 * Int(rgba[index + 2])) >> 8
-                histogram[min(255, luma)] += 1
+            if rgba[index + 3] > 0 {
+                red[Int(rgba[index])] += 1
+                green[Int(rgba[index + 1])] += 1
+                blue[Int(rgba[index + 2])] += 1
                 total += 1
             }
             index += 4
         }
         guard total >= 32 else { return nil }
-        return Levels(
-            black: percentile(0.005, histogram: histogram, total: total),
-            shadow: percentile(0.15, histogram: histogram, total: total),
-            mid: percentile(0.50, histogram: histogram, total: total),
-            highlight: percentile(0.85, histogram: histogram, total: total),
-            white: percentile(0.995, histogram: histogram, total: total)
-        )
+        return [red, green, blue]
     }
 
-    /// Replaces Exposure, Contrast, Highlights, Shadows, Whites, and Blacks.
-    static func applying(_ levels: Levels, to tone: ToneState) -> ToneState {
-        var next = tone
-        let ev = clamp(exposure(mid: levels.mid, highlight: levels.highlight), -1.5, 3)
-        next.exposureEV = ev
-        next.contrast = clamp(
-            contrast(black: levels.black, white: levels.white, mid: levels.mid, exposureEV: ev),
-            -0.45,
-            0.5
-        )
-        next.highlights = clamp(highlights(white: levels.white), -0.8, 0)
-        next.shadows = clamp(shadows(black: levels.black, shadow: levels.shadow), 0, 0.55)
-        next.whites = clamp(whites(white: levels.white), -0.2, 0.7)
-        next.blacks = clamp(
-            blacks(black: levels.black, white: levels.white, shadow: levels.shadow, mid: levels.mid),
-            -0.75,
-            0.15
-        )
-        return next
-    }
-
-    private static func percentile(_ p: Double, histogram: [Int], total: Int) -> Double {
-        let target = max(1, Int((Double(total) * p).rounded(.up)))
-        var seen = 0
-        for bin in 0..<256 {
-            seen += histogram[bin]
-            if seen >= target { return Double(bin) / 255 }
+    /// The central occupied bin, as display tone. An empty histogram is middle gray.
+    private static func median(_ histogram: [Int]) -> Double {
+        let total = histogram.reduce(0, +)
+        if total == 0 { return 0.5 }
+        var accumulated = 0
+        for (index, value) in histogram.enumerated() {
+            accumulated += value
+            if accumulated * 2 >= total {
+                return Double(index) / 255
+            }
         }
-        return 1
+        return 0.5
     }
 
-    /// Stops toward a mid gray of 0.45. The value is photographic exposure, so it uses linear light.
-    /// A dark frame can rise by as much as 3 stops. The 85th percentile stops that rise
-    /// before the bright part of the picture is pushed through white.
-    private static func exposure(mid: Double, highlight: Double) -> Double {
-        let target = linear(0.45)
-        let current = max(linear(mid), 0.002)
-        var ev = log2(target / current)
-        if ev > 0 {
-            let ceiling = linear(0.92)
-            let bright = max(linear(highlight), 0.002)
-            ev = min(ev, max(0, log2(ceiling / bright)))
+    /// 0.1 percent ends as display tone. An empty or flat channel keeps 0 and 1.
+    private static func clipPoints(_ histogram: [Int]) -> (black: Double, white: Double) {
+        guard let ends = clipBins(histogram) else { return (0, 1) }
+        return (Double(ends.low) / 255, Double(ends.high) / 255)
+    }
+
+    /// 0.1 percent of the samples, dropped from each end. Nil when the range is empty or flat.
+    private static func clipBins(_ histogram: [Int]) -> (low: Int, high: Int)? {
+        let total = histogram.reduce(0, +)
+        if total == 0 { return nil }
+        let limit = Int((Double(total) * 0.001).rounded(.towardZero))
+        var accumulated = 0
+        var low = 0
+        while low < 255 && accumulated + histogram[low] <= limit {
+            accumulated += histogram[low]
+            low += 1
         }
-        return ev
-    }
-
-    /// Positive contrast pivots around linear 0.5, which is a bright gray on screen.
-    /// That pivot pulls a dark photograph down, so the exposure lift is kept only
-    /// when the median stays at least as light after the contrast gain.
-    private static func contrast(black: Double, white: Double, mid: Double, exposureEV: Double) -> Double {
-        let span = white - black
-        let opened = span < 0.55 ? min(0.45, (0.75 - span) * 0.8) : 0.0
-        let closed = span > 0.92 ? max(-0.35, (0.92 - span) * 1.5) : 0.0
-        let proposed = opened != 0 ? opened : closed
-        if proposed <= 0 { return proposed }
-        let gained = min(1, max(0, linear(mid) * pow(2, exposureEV)))
-        let out = (gained - 0.5) * ToneMaps.contrastInput(proposed) + 0.5
-        if out < gained - 0.0001 { return 0 }
-        return proposed
-    }
-
-    /// Highlight recovery only. A positive Highlights slider does not change the picture.
-    private static func highlights(white: Double) -> Double {
-        guard white >= 0.985 else { return 0 }
-        return -(white - 0.96) * 10
-    }
-
-    private static func shadows(black: Double, shadow: Double) -> Double {
-        guard shadow < 0.16, black < 0.04 else { return 0 }
-        return (0.18 - shadow) * 2
-    }
-
-    private static func whites(white: Double) -> Double {
-        if white < 0.90 { return (0.97 - white) * 2 }
-        if white >= 0.995 { return -0.15 }
-        return 0
-    }
-
-    private static func blacks(black: Double, white: Double, shadow: Double, mid: Double) -> Double {
-        if mid < 0.45 {
-            if black < 0.005, shadow < 0.06 { return 0.12 }
-            return 0
+        accumulated = 0
+        var high = 255
+        while high > 0 && accumulated + histogram[high] <= limit {
+            accumulated += histogram[high]
+            high -= 1
         }
-        if black > 0.06, white > black + 0.4 { return -(black - 0.02) * 4 }
-        if black < 0.005, shadow < 0.06 { return 0.12 }
-        return 0
-    }
-
-    private static func linear(_ encoded: Double) -> Double {
-        let c = min(1, max(0, encoded))
-        if c <= 0.04045 { return c / 12.92 }
-        return pow((c + 0.055) / 1.055, 2.4)
-    }
-
-    private static func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
-        min(high, max(low, value))
+        guard low < high else { return nil }
+        return (low, high)
     }
 }

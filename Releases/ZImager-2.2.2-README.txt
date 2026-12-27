@@ -1,0 +1,34 @@
+ZImager 2.2.2
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.2 changes
+------------------
+The helper this app installs stays 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper.
+
+Auto, on the Tone panel, sets the Spectrum low, middle, and high
+handles from the photograph. It sets Exposure, Brightness, Contrast,
+Highlights, Shadows, Whites, and Blacks to zero. Texture, Clarity,
+Details, and the color controls stay as they are.
+
+Auto Color is on the Color panel. It shifts each channel so the three
+medians meet, which changes the color cast on purpose. Acknowledgements
+names PhotoCraft for Auto and for Auto Color.
+
+Move current folder keeps its check and the folder name you typed when
+the folder on screen changes. Move to Folder stays available while the
+catalog is still recording the previous move.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.

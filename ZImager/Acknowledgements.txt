@@ -10,3 +10,9 @@ The full Apache license is x3fuse-LICENSE.txt. The Kalpanika notice is x3fuse-NO
 This product includes software derived from the Kalpanika x3f project.
 Copyright (c) 2015, Roland Karlsson, Erik Karlsson, and Mark Roden.
 Redistribution in binary form includes that copyright notice, the BSD conditions, and the disclaimer in x3fuse-NOTICE.txt.
+
+Auto tone follows the numeric policy of PhotoCraft's Levels default Auto.
+Auto Color follows that project's per-channel median gamma.
+PhotoCraft is MIT OR Apache-2.0, Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+https://github.com/storytold/photocraft
+ToneAuto.swift is a Swift rewrite of that policy. PhotoCraft's source is not included.

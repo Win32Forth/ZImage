@@ -442,7 +442,7 @@ final class ToneCurveKernel: CIImageProcessorKernel {
 }
 
 /// Stage 4 of the fixed render order: exposure, highlight/shadow, whites and blacks,
-/// color controls, vibrance, temperature and tint, spectrum, curve, texture, details, clarity, dehaze, skin cube, vignette.
+/// color controls, vibrance, temperature and tint, spectrum, Auto Color, curve, texture, details, clarity, dehaze, skin cube, vignette.
 /// Identity controls are omitted. The context working format is `CIFormat.RGBAh`
 /// and the working color space is extended linear Display P3.
 nonisolated enum TonePipeline {
@@ -502,6 +502,9 @@ nonisolated enum TonePipeline {
         }
         if !SpectrumLevels.isIdentity(low: tone.spectrumLow, mid: tone.spectrumMid, high: tone.spectrumHigh) {
             image = spectrum(image, tone: tone, extent: extent)
+        }
+        if !tone.colorLevels.isIdentity {
+            image = colorLevels(image, levels: tone.colorLevels, extent: extent)
         }
         if !tone.curves.isIdentity {
             image = pointCurve(image, curves: tone.curves, extent: extent)
@@ -613,7 +616,21 @@ nonisolated enum TonePipeline {
         return applying("CISRGBToneCurveToLinear", to: image, extent: extent, parameters: [:])
     }
 
-    /// Display-tone curve, after Spectrum. A linear curve is not called.
+    /// Per-channel black, white, and gamma in display tone, after Spectrum and before the curve.
+    private static func colorLevels(_ image: CIImage, levels: ColorLevels, extent: CGRect) -> CIImage {
+        let encoded = applying("CILinearToSRGBToneCurve", to: image, extent: extent, parameters: [:])
+        let lookup = ColorLevelsLookup(levels)
+        guard let mapped = try? ToneCurveKernel.apply(
+            withExtent: extent,
+            inputs: [encoded, lookup.image()],
+            arguments: lookup.arguments
+        ) else {
+            return image
+        }
+        return applying("CISRGBToneCurveToLinear", to: mapped.cropped(to: extent), extent: extent, parameters: [:])
+    }
+
+    /// Display-tone curve, after Spectrum and Auto Color. A linear curve is not called.
     /// The lookup is the whole frame's table, so a tile uses the same mapping.
     private static func pointCurve(_ image: CIImage, curves: ToneCurves, extent: CGRect) -> CIImage {
         let lookup = CurveLookup(curves)
@@ -696,6 +713,41 @@ nonisolated enum TonePipeline {
             "inputCubeDimension": dimension,
             "inputCubeData": data,
         ])
+    }
+}
+
+/// 256 display-tone samples of Auto Color. Ends are flat, so values outside 0...1 stay put.
+private struct ColorLevelsLookup {
+    var arguments: [String: Any] {
+        [
+            "lowR": 0.0, "lowG": 0.0, "lowB": 0.0,
+            "highR": 0.0, "highG": 0.0, "highB": 0.0,
+        ]
+    }
+
+    private let levels: ColorLevels
+
+    init(_ levels: ColorLevels) {
+        self.levels = levels
+    }
+
+    func image() -> CIImage {
+        var pixels = [Float16](repeating: 0, count: 256 * 4)
+        for index in 0..<256 {
+            let x = Double(index) / 255
+            pixels[index * 4] = Float16(levels.red.map(x))
+            pixels[index * 4 + 1] = Float16(levels.green.map(x))
+            pixels[index * 4 + 2] = Float16(levels.blue.map(x))
+            pixels[index * 4 + 3] = 1
+        }
+        let data = pixels.withUnsafeBytes { Data($0) }
+        return CIImage(
+            bitmapData: data,
+            bytesPerRow: 256 * MemoryLayout<Float16>.stride * 4,
+            size: CGSize(width: 256, height: 1),
+            format: .RGBAh,
+            colorSpace: TonePipeline.workingColorSpace
+        )
     }
 }
 

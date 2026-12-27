@@ -5931,19 +5931,40 @@ final class EditorModel {
         refreshPreview()
     }
 
-    /// One history step named Auto. The six basic sliders come from the photograph before the current tone, so pressing Auto again does not stack.
+    /// One history step named Auto. Spectrum comes from the photograph before the current tone, and the six basic sliders are cleared, so pressing Auto again does not stack.
     func autoAdjustTone() {
         endToneDrag()
-        guard let shaped = videoPoster ?? stage3Image() else { return }
+        guard let bytes = toneAnalysisBytes() else { return }
+        guard let levels = ToneAuto.levels(rgba: bytes) else { return }
+        draftTone = ToneAuto.applying(levels, to: draftTone)
+        pendingToneLabel = "Auto"
+        refreshPreview()
+        commitToneDraft()
+    }
+
+    /// One history step named Auto Color. Each channel moves toward a shared middle. Spectrum, Temperature, and Tint stay.
+    func autoAdjustColor() {
+        endToneDrag()
+        guard let bytes = toneAnalysisBytes() else { return }
+        guard let levels = ToneAuto.colorLevels(rgba: bytes) else { return }
+        draftTone = ToneAuto.applyingColor(levels, to: draftTone)
+        pendingToneLabel = "Auto Color"
+        refreshPreview()
+        commitToneDraft()
+    }
+
+    /// sRGB samples of the photograph before the current tone, long side 160.
+    private func toneAnalysisBytes() -> [UInt8]? {
+        guard let shaped = videoPoster ?? stage3Image() else { return nil }
         let extent = shaped.extent
         let longSide = max(extent.width, extent.height)
-        guard longSide.isFinite, longSide > 1 else { return }
+        guard longSide.isFinite, longSide > 1 else { return nil }
         let scale = min(1, 160 / longSide)
         let small = shaped.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let bounds = small.extent.integral
         let width = Int(bounds.width)
         let height = Int(bounds.height)
-        guard width >= 2, height >= 2 else { return }
+        guard width >= 2, height >= 2 else { return nil }
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         toneContext.render(
             small,
@@ -5953,11 +5974,7 @@ final class EditorModel {
             format: .RGBA8,
             colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         )
-        guard let levels = ToneAuto.levels(rgba: bytes) else { return }
-        draftTone = ToneAuto.applying(levels, to: draftTone)
-        pendingToneLabel = "Auto"
-        refreshPreview()
-        commitToneDraft()
+        return bytes
     }
 
     /// Mouse-up. One drag is one `setTone`.
@@ -6369,15 +6386,19 @@ final class EditorModel {
         tone.spectrumLow = 0
         tone.spectrumMid = 0.5
         tone.spectrumHigh = 1
+        tone.colorLevels = .identity
         guard let bytes = histogramBytes(shaped: shaped, tone: tone) else {
             clearToneHistograms()
             return
         }
         spectrumBins = SpectrumLevels.bins(rgba: bytes)
-        if tone.curves.isIdentity {
+        if tone.curves.isIdentity && draftTone.colorLevels.isIdentity {
             curveHistogram = CurveHistogram.make(rgba: bytes)
         } else {
-            var plain = tone
+            var plain = draftTone
+            plain.spectrumLow = 0
+            plain.spectrumMid = 0.5
+            plain.spectrumHigh = 1
             plain.curves = .identity
             if let plainBytes = histogramBytes(shaped: shaped, tone: plain) {
                 curveHistogram = CurveHistogram.make(rgba: plainBytes)

@@ -7,7 +7,15 @@ struct InspectorEyedropper: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            InspectorPanelHeader(title: EyedropperCopy.panel, collapsed: collapsed) { collapsed.toggle() }
+            InspectorPanelHeader(
+                title: EyedropperCopy.panel,
+                collapsed: collapsed,
+                accessory: Button(EyedropperCopy.autoColor) { model.autoAdjustColor() }
+                    .buttonStyle(LibraryPushButtonStyle())
+                    .disabled(model.proxy == nil && !model.showsVideo)
+                    .accessibilityIdentifier(EyedropperCopy.autoColor)
+                    .help(EyedropperCopy.autoColorHelp)
+            ) { collapsed.toggle() }
             if !collapsed {
                 VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: InspectorMetrics.stackSpacing) {

@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-26 — ZImager 2.2.2 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.2-macOS.dmg` and GitHub release v2.2.2.
+- Notes: The disk image is `Releases/ZImager-2.2.2-macOS.dmg`, sha256 `21e5ceb38b4e44f61ab3fa33e1c51acf25b05c6794d96a4c257aeb24f45d8795`, 31139520 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.2-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `b0d3d4ec-b492-4dd5-8638-161095b84449` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `8f13eb21-8f2d-4837-bdbe-79245bd82dc0` Accepted. Marketing version 2.2.2 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 26, 2026. Auto sets the Spectrum handles and clears the six basic tone sliders. Auto Color is on the Color panel. Acknowledgements names PhotoCraft. Move current folder keeps its check and the typed folder. Move to Folder stays available while the catalog is still recording the previous move. `PossibleFeatures.md` records the rest of the PhotoCraft and RattleCraft review and is not part of this app. The 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
+
 ## 2026-12-24 — ZImager 2.2.1 disk image
 
 - Status: done

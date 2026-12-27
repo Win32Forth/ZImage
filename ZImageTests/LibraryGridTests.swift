@@ -1948,6 +1948,104 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.notice, "A folder named 2010-07-05 is already in Photos/2010.")
         XCTAssertTrue(fake.paths.isEmpty)
     }
+
+    func testNextFolderMovesWhileTheCatalogIsStillFollowingThePreviousOne() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-folder-into-next-\(UUID().uuidString)", isDirectory: true)
+        let first = root.appendingPathComponent("Photos/2010-05-05", isDirectory: true)
+        let video = root.appendingPathComponent("Photos/2010-05-31 Video", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/2010", isDirectory: true)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: video, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: year, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("a".utf8).write(to: first.appendingPathComponent("a.jpg"))
+        try Data("v".utf8).write(to: video.appendingPathComponent("clip.mov"))
+        let hold = FolderRenameHold()
+        let fake = GridFakeListener()
+        enqueueEmptyFolderPages(fake)
+        enqueueEmptyFolderPages(fake)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                if request.url?.path == "/v1/folders/rename" {
+                    await hold.entered()
+                    await hold.park()
+                    return HelperResponse(status: 200, body: Data(#"{"renamed":1}"#.utf8))
+                }
+                return try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2010-05-05"
+        browser.moveOpenFolder = true
+        browser.moveFolderText = "2010"
+        let moving = Task { await browser.moveCurrentFolder(into: "2010") }
+        await hold.waitForEntries(1)
+        XCTAssertFalse(browser.moveBusy)
+        XCTAssertTrue(browser.moveOpenFolder)
+        XCTAssertEqual(browser.moveFolderText, "2010")
+        let nested = root.appendingPathComponent("Photos/2010/2010-05-05/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: nested), Data("a".utf8))
+        browser.displayFolder = "Photos/2010-05-31 Video"
+        let movingVideo = Task { await browser.moveCurrentFolder(into: browser.moveFolderText) }
+        await hold.waitForEntries(2)
+        XCTAssertFalse(browser.moveBusy)
+        let clip = root.appendingPathComponent("Photos/2010/2010-05-31 Video/clip.mov")
+        XCTAssertEqual(try Data(contentsOf: clip), Data("v".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: video.path))
+        await hold.release()
+        await moving.value
+        await movingVideo.value
+        XCTAssertFalse(browser.moveBusy)
+        XCTAssertEqual(browser.displayFolder, "Photos/2010/2010-05-31 Video")
+        XCTAssertTrue(browser.moveOpenFolder)
+        XCTAssertEqual(browser.moveFolderText, "2010")
+    }
+}
+
+/// Parks catalog folder follows so the next folder can move while the first one is still waiting.
+private actor FolderRenameHold {
+    private var seen = 0
+    private var open = false
+    private var arrivals: [CheckedContinuation<Void, Never>] = []
+    private var parked: [CheckedContinuation<Void, Never>] = []
+
+    func entered() {
+        seen += 1
+        let waiting = arrivals
+        arrivals.removeAll()
+        waiting.forEach { $0.resume() }
+    }
+
+    func waitForEntries(_ count: Int) async {
+        if seen >= count { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            if seen >= count {
+                cont.resume()
+            } else {
+                arrivals.append(cont)
+            }
+        }
+    }
+
+    func park() async {
+        if open { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            if open {
+                cont.resume()
+            } else {
+                parked.append(cont)
+            }
+        }
+    }
+
+    func release() {
+        open = true
+        let waiting = parked
+        parked.removeAll()
+        waiting.forEach { $0.resume() }
+    }
 }
 
 private struct RenameBody: Decodable {
