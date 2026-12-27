@@ -149,11 +149,39 @@ final class FolderOrganizeTests: XCTestCase {
         )
         XCTAssertEqual(
             FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23 Morning", "1999-05-23 Evening"]),
-            .ambiguous
+            .folder("Photos/1999/1999-05-23")
         )
+        XCTAssertTrue(FolderOrganize.alreadyIn(path: "Photos/1999/1999-05-23/a.jpg", destination: "Photos/1999/1999-05-23"))
+        XCTAssertFalse(FolderOrganize.alreadyIn(path: "Photos/1999/1999-05-23 Morning/a.jpg", destination: "Photos/1999/1999-05-23"))
+        XCTAssertTrue(FolderOrganize.alreadyIn(path: "Photos/1999/1999-05-23 Morning/a.jpg", destination: "Photos/1999/1999-05-23 Morning"))
         XCTAssertEqual(
             FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23", "1999-05-23 My biker event"]),
-            .ambiguous
+            .folder("Photos/1999/1999-05-23")
+        )
+        let videoDay = FolderOrganize.Day(year: 2010, month: 5, day: 31)
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: videoDay, childNames: ["2010-05-31 Video", "2010-05-31"]),
+            .folder("Photos/2010/2010-05-31")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: videoDay, childNames: ["2010-05-31 Video"]),
+            .folder("Photos/2010/2010-05-31")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: videoDay, childNames: ["2010-05-31"], video: true),
+            .folder("Photos/2010/2010-05-31 Video")
+        )
+        XCTAssertEqual(
+            FolderOrganize.datedFolder(day: videoDay, childNames: [], video: true),
+            .folder("Photos/2010/2010-05-31 Video")
+        )
+        XCTAssertEqual(
+            FolderOrganize.day(catalog: nil, headerLines: ["Container created 2010-05-05 14:21:17 UTC"])?.folder,
+            "Photos/2010/2010-05-05"
+        )
+        XCTAssertEqual(
+            FolderOrganize.videoFolder(for: FolderOrganize.Day(year: 2010, month: 5, day: 5)),
+            "Photos/2010/2010-05-05 Video"
         )
         XCTAssertEqual(
             FolderOrganize.datedFolder(day: biker, childNames: ["1999-05-23-extra", "1998-01-01"]),

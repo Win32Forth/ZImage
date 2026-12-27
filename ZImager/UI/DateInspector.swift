@@ -138,9 +138,9 @@ struct DateInspector: View {
                         confirmsOrganize = true
                     }
                 }
-                .disabled(!browser.canOrganizeFirstPage() || browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
+                .disabled(!browser.canOrganizeFirstPage() || browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.moveBusy || browser.mergeBusy)
                 .accessibilityIdentifier("Organize")
-                .help("Asks before it reads this folder. A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD. A photo already in that year and day folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. Continue does this page and the pages after it. No leaves every file where it is.")
+                .help("Asks before it reads this folder. A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD. A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays. A file already in its chosen folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. Continue does this page and the pages after it. No leaves every file where it is. A folder rescan does not turn this off.")
                 Button("Stop") {
                     browser.stopOrganize()
                 }
@@ -244,6 +244,7 @@ struct MoveFolderPanel: View {
                 TextField("Folder", text: $browser.moveFolderText)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("Move folder name")
+                    .help("A folder under Photos, or a path such as 2010/2010-05-31.")
                     .onSubmit { move() }
                 Toggle("Sub-folder of this folder", isOn: $browser.moveSubfolder)
                     .toggleStyle(.checkbox)
@@ -318,6 +319,7 @@ struct DiskMoveFolderPanel: View {
                 TextField("Folder", text: $folderText)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("Move folder name")
+                    .help("A folder under the opened root, or a path such as 2010/2010-05-31.")
                     .onSubmit { move() }
                 Toggle("Sub-folder of this folder", isOn: $subfolder)
                     .toggleStyle(.checkbox)

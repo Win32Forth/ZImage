@@ -582,7 +582,8 @@ enum RemovedShelf {
 }
 
 /// Moves selected files into a folder the user names.
-/// The named folder is created under Photos. The subfolder box puts it under the folder on screen.
+/// A name is created under Photos. A path such as `2010/2010-05-31` is created there too.
+/// The subfolder box puts that name or path under the folder on screen.
 enum FolderMove {
     struct Outcome: Equatable {
         var moved = 0
@@ -594,14 +595,24 @@ enum FolderMove {
         var placed: [String] = []
     }
 
+    /// One folder, or several separated by slashes. `2010/2010-05-31` and `Photos/2010/2010-05-31` are the same path.
     static func folderName(_ typed: String) -> String? {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed == "." || trimmed == ".." { return nil }
-        if trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("\0") { return nil }
+        if trimmed.contains("\\") || trimmed.contains("\0") { return nil }
         if trimmed.unicodeScalars.contains(where: { $0.value < 32 }) { return nil }
-        if trimmed == "_Removed" || trimmed == "_Duplicates" || trimmed == "_Review" { return nil }
-        return trimmed
+        var parts = trimmed.split(separator: "/", omittingEmptySubsequences: true).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !parts.isEmpty else { return nil }
+        if parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) { return nil }
+        let reserved: Set<String> = ["_Removed", "_Duplicates", "_Review"]
+        if parts.contains(where: { reserved.contains($0) }) { return nil }
+        if parts[0].caseInsensitiveCompare(DisplayFolder.root) == .orderedSame {
+            parts.removeFirst()
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: "/")
     }
 
     struct FileOutcome: Equatable {
@@ -620,7 +631,10 @@ enum FolderMove {
         guard openKey == rootKey || openKey.hasPrefix(rootKey + "/") else { return nil }
         guard fileKey.hasPrefix(openKey + "/") else { return nil }
         let base = subfolder ? openFolder : root
-        let dest = base.appendingPathComponent(name, isDirectory: true)
+        var dest = base
+        for part in name.split(separator: "/").map(String.init) {
+            dest = dest.appendingPathComponent(part, isDirectory: true)
+        }
         let destKey = FolderEntry.cacheKey(for: dest)
         guard destKey == rootKey || destKey.hasPrefix(rootKey + "/") else { return nil }
         return dest
@@ -657,7 +671,8 @@ enum FolderMove {
     }
 
     /// Directory under the library root.
-    /// Unchecked lands in `Photos/<name>`. Checked lands in the open folder.
+    /// Unchecked lands in `Photos/<name>`. A path lands in `Photos/2010/2010-05-31`.
+    /// Checked lands in the open folder.
     static func directory(displayFolder: String, fileRelPath: String, folderName raw: String, subfolder: Bool = false) -> String? {
         guard let name = folderName(raw) else { return nil }
         guard fileRelPath == displayFolder || fileRelPath.hasPrefix(displayFolder + "/") else { return nil }
@@ -672,7 +687,8 @@ enum FolderMove {
         return "Photos/\(name)"
     }
 
-    /// The open folder, then any destination that sits outside it.
+    /// A full walk of the open folder, then any destination outside it.
+    /// Moving a file does not use this. That walk includes every subfolder, so an originals folder would be scanned in full.
     static func rescanPrefixes(displayFolder: String, destinations: [String]) -> [String] {
         var prefixes = [displayFolder]
         for dest in destinations {
@@ -855,8 +871,10 @@ final class LibraryBrowser {
     /// True while Clean is deleting empty folders, or leftover catalog rows are being dropped.
     private(set) var cleanBusy = false
     /// True while Rescan is walking the displayed folder.
-    /// A move, a date, and a file rename do not wait on this.
+    /// A move, a date, a file rename, and Organize do not wait on this.
     private(set) var rescanBusy = false
+    /// Organize wrote the status line. The folder walk already running leaves that line alone.
+    @ObservationIgnored private var organizeKeepsNotice = false
     /// True while Move to Folder is moving the current batch, or a folder rename is writing the catalog.
     /// A folder that has already landed on disk does not keep this set. The catalog follow waits on the library scan.
     private(set) var moveBusy = false
@@ -2220,8 +2238,9 @@ final class LibraryBrowser {
         return chosen.filter { $0.relPath != nil }
     }
 
-    /// Moves the selection into the named folder, then rescans so the catalog follows the files.
-    /// `subfolder` creates that folder inside the folder on screen. Otherwise it is created under Photos.
+    /// Moves the selection into the named folder, then records the files that left and the files that arrived.
+    /// The catalog checks those paths. It does not walk the open folder or the folders inside it.
+    /// A path such as `2010/2010-05-31` is created under Photos. `subfolder` puts that path inside the folder on screen.
     func moveSelected(to typed: String, subfolder: Bool = false) async {
         guard !isMirror else { return }
         guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy else { return }
@@ -2276,23 +2295,19 @@ final class LibraryBrowser {
             refreshFolderTree(for: outcome.directories)
         }
         let done = FolderMove.finishedNotice(name: name, outcome: outcome)
-        // The library walk keeps its place. These paths are recorded and written between its files.
-        if rescanBusy {
-            guard outcome.moved > 0 else {
-                notice = done
-                return
-            }
-            LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
-            await drainActivities()
-            let waiting = LibraryActivity.hasWork(root: libraryRoot)
-            let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
-            resetFolderPages()
-            await reload(media: "photo")
-            notice = line
+        guard outcome.moved > 0 else {
+            notice = done
             return
         }
-        let prefixes = FolderMove.rescanPrefixes(displayFolder: displayFolder, destinations: outcome.directories)
-        await rescanMovedFolders(prefixes, notice: done)
+        // The file is already in its new folder. Record that path and the path it left.
+        // A folder walk would also read every subfolder of the open folder.
+        LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
+        await drainActivities()
+        let waiting = LibraryActivity.hasWork(root: libraryRoot)
+        let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
+        resetFolderPages()
+        await reload(media: "photo")
+        notice = line
     }
 
     /// Writes the typed date on every selected file and moves each one into its date folder.
@@ -2356,16 +2371,16 @@ final class LibraryBrowser {
     }
 
     /// Yes reads the first page. Continue reads that page and the pages after it.
-    /// A photo with no date goes to Photos/_Review. A dated photo goes to the one folder for that day.
-    /// The folder is Photos/YYYY/YYYY-MM-DD, or that date plus a space and a description.
-    /// Two folders for the same day leave the photo where it is.
-    /// A photo already in that folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
+    /// A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD.
+    /// A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays.
+    /// A photo already in its chosen folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
     /// A moved duplicate leaves its preview in Photos/_Duplicates.
     /// After a page that moved files, the catalog records those paths and the next page starts.
     /// The source folder and each day folder are not walked.
+    /// A folder rescan can keep running. It does not block Organize or replace this notice.
     func organizeDisplayFolder(repeating: Bool) async {
         guard !isMirror else { return }
-        guard !organizeBusy, !dateBusy, !removalBusy, !cleanBusy, !rescanBusy, !moveBusy, !mergeBusy else { return }
+        guard !organizeBusy, !dateBusy, !removalBusy, !cleanBusy, !moveBusy, !mergeBusy else { return }
         guard librarySection == "Photos", FolderOrganize.allows(displayFolder) else {
             notice = "Organize runs on a folder of photos."
             return
@@ -2375,10 +2390,11 @@ final class LibraryBrowser {
             return
         }
         guard !organizePage().isEmpty else {
-            notice = "This folder has no photos on the first page."
+            notice = "This folder has no photos or videos on the first page."
             return
         }
         organizeBusy = true
+        organizeKeepsNotice = true
         organizeStop = false
         defer {
             organizeBusy = false
@@ -2458,7 +2474,7 @@ final class LibraryBrowser {
         if pages == 0 {
             notice = stopped
                 ? "Organize stopped before any photo was moved."
-                : "This folder has no photos on the first page."
+                : "This folder has no photos or videos on the first page."
             return
         }
         if needsReload {
@@ -2496,10 +2512,13 @@ final class LibraryBrowser {
         case unreadable
     }
 
-    /// Lists `Photos/YYYY` once. A described folder is used when it is the only folder for that day.
+    /// Lists `Photos/YYYY` once. The plain day is used when it exists.
+    /// Several described folders and no plain day create the plain day.
+    /// A video uses `YYYY-MM-DD Video` and does not take a described still folder.
     private func datedFolder(
         _ day: FolderOrganize.Day,
         root: URL,
+        video: Bool,
         cache: inout [Int: FolderOrganize.YearFolders]
     ) async -> OrganizeDestination {
         let listed: FolderOrganize.YearFolders
@@ -2516,7 +2535,7 @@ final class LibraryBrowser {
         case .unreadable:
             return .unreadable
         case .names(let names):
-            switch FolderOrganize.datedFolder(day: day, childNames: names) {
+            switch FolderOrganize.datedFolder(day: day, childNames: names, video: video) {
             case .ambiguous:
                 return .ambiguous
             case .folder(let path):
@@ -2525,8 +2544,9 @@ final class LibraryBrowser {
         }
     }
 
-    /// One page. A photo already in its year and day folder is left there.
-    /// Confidence 0.00 becomes 1.00 when DateTimeOriginal, DateTimeDigitized, or DateTime matches that folder.
+    /// One page. A still already in its chosen day folder is left there.
+    /// A dated video goes to `YYYY-MM-DD Video`. A video with no date stays where it is.
+    /// Confidence 0.00 becomes 1.00 when DateTimeOriginal, DateTimeDigitized, or DateTime matches the plain day folder.
     private func organizeOnePage(
         _ targets: [LibraryAsset],
         folderCount: Int,
@@ -2555,52 +2575,22 @@ final class LibraryBrowser {
                 continue
             }
             let catalog = asset.captureTime
+            let video = isVideo(asset)
+            if video, seen.contains(asset.uid) { continue }
             let knownPreview = displayImageData(uid: asset.uid) ?? cells[asset.uid]?.imageData
             let thumbRel = asset.thumbRel
             let confidence = asset.captureConfidence
             markOrganized(asset.uid, status: "Reading the date", seen: &seen, folderCount: folderCount)
-            let scan = await Task.detached(priority: .userInitiated) { () -> (day: FolderOrganize.Day?, matches: Bool, preview: Data?) in
-                let lines = ReviewHeaderFacts.read(source).lines
+            let scan = await Task.detached(priority: .userInitiated) { () -> (day: FolderOrganize.Day?, matches: Bool) in
+                let lines = video ? MovieHeaderFacts.read(source).lines : ReviewHeaderFacts.read(source).lines
                 let day = FolderOrganize.day(catalog: catalog, headerLines: lines)
-                let matches = day.map { FolderOrganize.headerMatches(day: $0, headerLines: lines) } ?? false
-                if let day, FolderOrganize.alreadyPlaced(path: rel, day: day) {
-                    return (day, matches, nil)
-                }
-                var preview = knownPreview
-                if preview == nil || (preview?.count ?? 0) > 2_000_000, let thumbRel {
-                    preview = try? Data(contentsOf: root.appending(path: thumbRel))
-                }
-                if let current = preview, current.count > 2_000_000 {
-                    preview = nil
-                }
-                if preview == nil {
-                    preview = FolderOrganize.previewJPEG(from: source)
-                }
-                return (day, matches, preview)
+                let matches = !video && (day.map { FolderOrganize.headerMatches(day: $0, headerLines: lines) } ?? false)
+                return (day, matches)
             }.value
             if halt() { break }
-            if let day = scan.day, FolderOrganize.alreadyPlaced(path: rel, day: day) {
-                // Confidence is stored only for the plain day folder. The helper refuses a described name.
-                if acceptConfirm, FolderOrganize.confidenceIsZero(confidence), scan.matches, rel.hasPrefix(day.folder + "/") {
-                    markOrganized(asset.uid, status: "Setting catalog confidence for \(fileName)", seen: &seen, folderCount: folderCount)
-                    switch await confirmPlacedDate(uid: asset.uid, day: day) {
-                    case .marked:
-                        step.confirmed += 1
-                        noteConfirmed(asset.uid, day: day)
-                    case .refused:
-                        break
-                    case .unavailable:
-                        step.confidenceMissed = true
-                        acceptConfirm = false
-                    }
-                }
-                step.stayed += 1
-                markOrganized(asset.uid, status: "Leaving \(fileName) in its date folder", seen: &seen, folderCount: folderCount)
-                continue
-            }
             let directory: String
             if let day = scan.day {
-                switch await datedFolder(day, root: root, cache: &yearFolders) {
+                switch await datedFolder(day, root: root, video: video, cache: &yearFolders) {
                 case .unreadable:
                     step.stayed += 1
                     markOrganized(asset.uid, status: "Leaving \(fileName). The year folder could not be read.", seen: &seen, folderCount: folderCount)
@@ -2611,12 +2601,47 @@ final class LibraryBrowser {
                     markOrganized(asset.uid, status: "Leaving \(fileName). Two folders share \(day.dateName).", seen: &seen, folderCount: folderCount)
                     continue
                 case .folder(let path):
+                    if FolderOrganize.alreadyIn(path: rel, destination: path) {
+                        // Confidence is stored only for the plain day folder. The helper refuses a described name.
+                        if acceptConfirm, FolderOrganize.confidenceIsZero(confidence), scan.matches, rel.hasPrefix(day.folder + "/") {
+                            markOrganized(asset.uid, status: "Setting catalog confidence for \(fileName)", seen: &seen, folderCount: folderCount)
+                            switch await confirmPlacedDate(uid: asset.uid, day: day) {
+                            case .marked:
+                                step.confirmed += 1
+                                noteConfirmed(asset.uid, day: day)
+                            case .refused:
+                                break
+                            case .unavailable:
+                                step.confidenceMissed = true
+                                acceptConfirm = false
+                            }
+                        }
+                        step.stayed += 1
+                        markOrganized(asset.uid, status: "Leaving \(fileName) in its date folder", seen: &seen, folderCount: folderCount)
+                        continue
+                    }
                     directory = path
                 }
+            } else if video {
+                step.stayed += 1
+                markOrganized(asset.uid, status: "Leaving \(fileName). No date was found.", seen: &seen, folderCount: folderCount)
+                continue
             } else {
                 directory = FolderOrganize.folder(for: nil)
             }
-            let preview = scan.preview
+            let preview = video ? nil : await Task.detached(priority: .userInitiated) { () -> Data? in
+                var preview = knownPreview
+                if preview == nil || (preview?.count ?? 0) > 2_000_000, let thumbRel {
+                    preview = try? Data(contentsOf: root.appending(path: thumbRel))
+                }
+                if let current = preview, current.count > 2_000_000 {
+                    preview = nil
+                }
+                if preview == nil {
+                    preview = FolderOrganize.previewJPEG(from: source)
+                }
+                return preview
+            }.value
             if halt() { break }
             markOrganized(asset.uid, status: "Moving \(fileName) to \(directory)", seen: &seen, folderCount: folderCount)
             let move = await Task.detached(priority: .userInitiated) { () -> (placed: String?, moved: Bool, reference: String?) in
@@ -2702,15 +2727,23 @@ final class LibraryBrowser {
         organizePage(at: 0)
     }
 
+    /// Stills stay in pages of 200. Videos are listed with the folder, so the first page carries them.
     private func organizePage(at index: Int) -> [LibraryAsset] {
+        let stills: [LibraryAsset]
         if stillPages.indices.contains(index) {
             let page = stillPages[index].filter { isStill($0) }
-            if !page.isEmpty { return page }
+            stills = page.isEmpty && index == 0
+                ? Array(rows.filter { isStill($0) }.prefix(FolderPage.limit))
+                : page
+        } else if index == 0 {
+            stills = Array(rows.filter { isStill($0) }.prefix(FolderPage.limit))
+        } else {
+            stills = []
         }
-        if index == 0 {
-            return Array(rows.filter { isStill($0) }.prefix(FolderPage.limit))
-        }
-        return []
+        guard index == 0 else { return stills }
+        let videos = folderVideos.filter { isVideo($0) }
+        if stills.isEmpty { return videos }
+        return stills + videos
     }
 
     private func showOrganize(status: String, done: Int, total: Int) {
@@ -2934,6 +2967,7 @@ final class LibraryBrowser {
 
     private func beginRescan(folder: String) -> Int? {
         guard !rescanBusy, !removalBusy, !dateBusy, !organizeBusy, !cleanBusy, !moveBusy, !mergeBusy else { return nil }
+        organizeKeepsNotice = false
         rescanBusy = true
         rescanGeneration += 1
         notice = nil
@@ -2980,6 +3014,8 @@ final class LibraryBrowser {
         guard generation == rescanGeneration else { return }
         rescanMeter = nil
         rescanBusy = false
+        // Organize may already be reading this folder. Its notice and page stay as they are.
+        guard !organizeBusy, !organizeKeepsNotice else { return }
         let line = catalogued ? done : done + " The folder was not rescanned."
         notice = line
         // A cursor refresh of the page on screen misses files the scan just added, and keeps a page that lost files.
@@ -3033,7 +3069,7 @@ final class LibraryBrowser {
             }
             return false
         }
-        if reloadGrid, showsFolder(folder) {
+        if reloadGrid, !organizeBusy, showsFolder(folder) {
             await reload(media: "photo")
         }
         if announce {
@@ -3067,7 +3103,7 @@ final class LibraryBrowser {
                 guard generation == rescanGeneration else { return false }
                 applyRescanMeter(status, folder: folder)
                 let changed = status.added != lastAdded || status.removed != lastRemoved
-                if reloadGrid, changed, showsFolder(folder), Date().timeIntervalSince(lastReload) > 2 {
+                if reloadGrid, !organizeBusy, changed, showsFolder(folder), Date().timeIntervalSince(lastReload) > 2 {
                     lastAdded = status.added
                     lastRemoved = status.removed
                     lastReload = Date()
@@ -3077,7 +3113,7 @@ final class LibraryBrowser {
                     try? await Task.sleep(for: .milliseconds(500))
                     continue
                 }
-                if reloadGrid, showsFolder(folder) {
+                if reloadGrid, !organizeBusy, showsFolder(folder) {
                     await reload(media: "photo")
                 }
                 if status.runState == "failed" {
@@ -3145,6 +3181,7 @@ final class LibraryBrowser {
         guard generation == rescanGeneration else { return }
         rescanMeter = nil
         rescanBusy = false
+        guard !organizeBusy, !organizeKeepsNotice else { return }
         self.notice = notice
     }
 

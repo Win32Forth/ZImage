@@ -3,10 +3,12 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// One page of a Server folder. Undated stills go to `Photos/_Review`.
-/// A catalog date, DateTimeOriginal, DateTimeDigitized, or DateTime goes to the one folder for that day.
-/// That folder is `Photos/YYYY/YYYY-MM-DD`, or `YYYY-MM-DD` followed by a space and a short description.
-/// Two folders for the same day leave the photo where it is. A same-size neighbor, or a renamed collision, leaves a preview JPEG in `Photos/_Duplicates`.
+/// One page of a Server folder. Undated stills go to `Photos/_Review`. Undated videos stay put.
+/// A catalog date, DateTimeOriginal, DateTimeDigitized, DateTime, or a movie container time goes to the one folder for that day.
+/// A still uses `Photos/YYYY/YYYY-MM-DD`, or `YYYY-MM-DD` followed by a space and a short description.
+/// The plain day folder is used when it exists. Several described folders and no plain day create that plain folder. One described folder is used when it is the only folder for that day.
+/// A folder named `YYYY-MM-DD Video` is for movies. A still is not filed there. A dated video always uses that name.
+/// A same-size neighbor, or a renamed collision, leaves a preview JPEG in `Photos/_Duplicates`.
 nonisolated enum FolderOrganize {
     static let reviewFolder = "Photos/_Review"
     static let duplicatesFolder = "Photos/_Duplicates"
@@ -26,7 +28,7 @@ nonisolated enum FolderOrganize {
         }
     }
 
-    /// One dated folder, or two folders that share the day.
+    /// One dated folder, or two folders of the same length that share the day.
     enum DatedFolder: Equatable, Sendable {
         case folder(String)
         case ambiguous
@@ -57,14 +59,27 @@ nonisolated enum FolderOrganize {
         day?.folder ?? reviewFolder
     }
 
-    /// The folder Organize should use. No listed folder creates the plain day. Two matches stay put.
-    static func datedFolder(day: Day, childNames: [String]) -> DatedFolder {
-        let matches = childNames.filter { matchesDay($0, date: day.dateName) }
-        if matches.count > 1 { return .ambiguous }
-        if let name = matches.first {
-            return .folder("Photos/\(String(format: "%04d", day.year))/\(name)")
+    /// `Photos/YYYY/YYYY-MM-DD Video`. Organize creates it when a dated video is not already there.
+    static func videoFolder(for day: Day) -> String {
+        "Photos/\(String(format: "%04d", day.year))/\(day.dateName) Video"
+    }
+
+    /// The folder Organize should use. No listed folder creates the plain day.
+    /// The plain name wins when it is already there. `2010-05-31` wins over `2010-05-31 Video`.
+    /// `2010-05-31 Video` alone still creates the plain day for a still. A video always uses the Video name.
+    /// Several described names and no plain day create the plain day.
+    /// One described name is used when it is the only still folder for that day.
+    static func datedFolder(day: Day, childNames: [String], video: Bool = false) -> DatedFolder {
+        if video {
+            return .folder(videoFolder(for: day))
         }
-        return .folder(day.folder)
+        let videoName = day.dateName + " Video"
+        let matches = childNames.filter { $0 != videoName && matchesDay($0, date: day.dateName) }
+        if matches.contains(day.dateName) || matches.count != 1 {
+            return .folder(day.folder)
+        }
+        let name = matches[0]
+        return .folder("Photos/\(String(format: "%04d", day.year))/\(name)")
     }
 
     /// Directories inside `Photos/YYYY`. A missing year is an empty list. A year that cannot be read is unreadable.
@@ -90,6 +105,11 @@ nonisolated enum FolderOrganize {
             names.append(url.lastPathComponent)
         }
         return .names(names)
+    }
+
+    /// The file is already inside the folder Organize chose.
+    static func alreadyIn(path: String, destination: String) -> Bool {
+        path.hasPrefix(destination + "/")
     }
 
     /// The file already lives in that day's folder, including one with a description, or in a folder inside it.
@@ -126,7 +146,7 @@ nonisolated enum FolderOrganize {
         confidence == 0
     }
 
-    /// Catalog first, then DateTimeOriginal, DateTimeDigitized, and DateTime.
+    /// Catalog first, then DateTimeOriginal, DateTimeDigitized, DateTime, and a movie container time.
     /// A day that is not on the calendar is ignored.
     static func day(catalog: String?, headerLines: [String]) -> Day? {
         if let catalog, let day = parse(catalog) { return day }
@@ -261,7 +281,7 @@ nonisolated enum FolderOrganize {
         return parts.joined(separator: " ")
     }
 
-    private static let headerLabels = ["DateTimeOriginal ", "DateTimeDigitized ", "DateTime "]
+    private static let headerLabels = ["DateTimeOriginal ", "DateTimeDigitized ", "DateTime ", "Container created "]
 
     /// The text after that label. The DateTime label leaves Original and Digitized for their own labels.
     private static func headerValue(label: String, headerLines: [String]) -> String? {

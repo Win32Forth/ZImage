@@ -1430,9 +1430,23 @@ final class LibraryGridTests: XCTestCase {
             FolderMove.directory(displayFolder: "Photos/_Review", fileRelPath: "Photos/_Review/a.jpg", folderName: "Tom Schoenect", subfolder: true),
             "Photos/_Review/Tom Schoenect"
         )
+        XCTAssertEqual(
+            FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "2010/2010-05-31"),
+            "Photos/2010/2010-05-31"
+        )
+        XCTAssertEqual(
+            FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "Photos/2010/2010-05-31"),
+            "Photos/2010/2010-05-31"
+        )
+        XCTAssertEqual(
+            FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "2010/2010-05-31", subfolder: true),
+            "Photos/Inbox/2010/2010-05-31"
+        )
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Albums", fileRelPath: "Photos/2024/a.jpg", folderName: "Tom Schoenect"))
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/2024", fileRelPath: "Photos/2024/a.jpg", folderName: "../Tom"))
+        XCTAssertNil(FolderMove.directory(displayFolder: "Photos/2024", fileRelPath: "Photos/2024/a.jpg", folderName: "2010/../2010-05-31"))
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/_Review", fileRelPath: "Photos/_Review/a.jpg", folderName: "_Removed"))
+        XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "2010/_Removed"))
         XCTAssertEqual(
             FolderMove.rescanPrefixes(displayFolder: "Photos/_Review", destinations: ["Photos/Tom Schoenect"]),
             ["Photos/_Review", "Photos/Tom Schoenect"]
@@ -1441,6 +1455,26 @@ final class LibraryGridTests: XCTestCase {
             FolderMove.rescanPrefixes(displayFolder: "Photos/2024", destinations: ["Photos/2024/2024-06-15/Tom Schoenect"]),
             ["Photos/2024"]
         )
+    }
+
+    func testMoveFolderCreatesANestedDestination() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-move-path-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = inbox.appendingPathComponent("a.jpg")
+        try Data("day".utf8).write(to: photo)
+        let dest = FolderMove.directory(
+            displayFolder: "Photos/Inbox",
+            fileRelPath: "Photos/Inbox/a.jpg",
+            folderName: "2010/2010-05-31"
+        )
+        XCTAssertEqual(dest, "Photos/2010/2010-05-31")
+        let outcome = FolderMove.perform(libraryRoot: root, items: [("Photos/Inbox/a.jpg", dest!)])
+        XCTAssertEqual(outcome.moved, 1)
+        let landed = root.appendingPathComponent("Photos/2010/2010-05-31/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: landed), Data("day".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
     }
 
     func testMoveFolderCreatesTheNamedFolderAndLeavesOtherFiles() throws {
@@ -1512,9 +1546,6 @@ final class LibraryGridTests: XCTestCase {
         let kept = other.appendingPathComponent("c.jpg")
         try Data("a".utf8).write(to: parked)
         try Data("c".utf8).write(to: kept)
-        func page(_ rows: String) -> Data {
-            Data(#"{"rows":[\#(rows)],"nextCursor":""}"#.utf8)
-        }
         let fake = GridFakeListener()
         let browser = LibraryBrowser(
             client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
@@ -1527,14 +1558,9 @@ final class LibraryGridTests: XCTestCase {
         await browser.reload(media: "photo")
         browser.selectedUID = browser.rows[0].uid
         browser.selectedUIDs = [browser.rows[0].uid]
-        let scan = Data(#"{"prefix":"Photos/_Review","runState":"completed","phase":"","done":1,"total":1,"added":0,"removed":1}"#.utf8)
-        let empty = page("")
-        for _ in 0..<4 {
-            fake.enqueue(.success(HelperResponse(status: 200, body: scan)))
-        }
-        for _ in 0..<4 {
-            fake.enqueue(.success(HelperResponse(status: 200, body: empty)))
-        }
+        let applied = Data(#"{"prefix":"Photos/_Review","runState":"completed","applied":true,"done":1,"total":1,"added":0,"removed":1}"#.utf8)
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
         XCTAssertEqual(browser.folderTreeRevision, 0)
         await browser.moveSelected(to: "Tom Schoenect")
         let dest = root.appendingPathComponent("Photos/Tom Schoenect/a.jpg")
@@ -1550,7 +1576,10 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: kept), Data("c".utf8))
         XCTAssertFalse(browser.moveBusy)
         XCTAssertFalse(browser.rescanBusy)
-        XCTAssertTrue(fake.paths.contains("/v1/folders/rescan"))
+        XCTAssertEqual(fake.paths.filter { $0.contains("rescan") }, ["/v1/folders/rescan-page", "/v1/folders/rescan-page"])
+        let catalog = fake.bodies.map { (String(data: $0, encoding: .utf8) ?? "").replacingOccurrences(of: "\\/", with: "/") }
+        XCTAssertTrue(catalog.contains { $0.contains("Photos/_Review/a.jpg") }, "bodies: \(catalog)")
+        XCTAssertTrue(catalog.contains { $0.contains("Photos/Tom Schoenect/a.jpg") }, "bodies: \(catalog)")
         XCTAssertEqual(browser.notice, "Moved 1 file to Photos/Tom Schoenect.")
     }
 

@@ -369,7 +369,14 @@ final class FolderBrowserTests: XCTestCase {
         )
         XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: outside, folderName: "Album", subfolder: false))
         XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "_Removed", subfolder: false))
-        XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "A/B", subfolder: true))
+        XCTAssertEqual(
+            FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "2010/2010-05-31", subfolder: false)?.path,
+            root.appendingPathComponent("2010").appendingPathComponent("2010-05-31").path
+        )
+        XCTAssertEqual(
+            FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "A/B", subfolder: true)?.path,
+            open.appendingPathComponent("A").appendingPathComponent("B").path
+        )
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("zimage-disk-move-\(UUID().uuidString)", isDirectory: true)

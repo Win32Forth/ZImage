@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-27 — ZImager 2.2.4 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.4-macOS.dmg` and GitHub release v2.2.4.
+- Notes: The disk image is `Releases/ZImager-2.2.4-macOS.dmg`, sha256 `d0766746495add27770373ca01f31e96191ac7fcca4f2f981ee4f979f4ef952e`, 31138497 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.4-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `3ea92f70-7b5b-4410-afdb-d257643ca266` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `171c283f-945e-44e4-b298-ff2e74c87b12` Accepted. Marketing version 2.2.4 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 27, 2026. Move to Folder accepts a path such as `2010/2010-05-31` and creates the folders that are missing. Moving selected files records the file that left and the file that arrived. It does not walk every folder inside the one that is open. Organize files a dated photo in `Photos/YYYY/YYYY-MM-DD`. The folder named `YYYY-MM-DD Video` is for videos. If that short date folder is missing, Organize creates it. One described folder that is the only still folder for that day is still used. A dated video goes to `Photos/YYYY/YYYY-MM-DD Video`. A video with no date stays where it is. Organize stays available while a folder rescan is running. `PossibleFeatures.md` is not part of this app. The 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
+
 ## 2026-12-27 — ZImager 2.2.3 disk image
 
 - Status: done

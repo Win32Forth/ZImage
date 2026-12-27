@@ -134,6 +134,47 @@ final class MoveDuringRescanTests: XCTestCase {
         }
         XCTAssertFalse(browser.rescanBusy)
     }
+
+    func testOrganizeRunsWhileTheFolderRescanContinues() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-during-rescan-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parked = inbox.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: parked)
+        let gate = MoveRescanGate()
+        let script = MoveRescanScript(gate: gate)
+        defer { gate.release() }
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/Inbox"
+        await browser.reload(media: "photo")
+        let parkedScan = expectation(description: "folder rescan is waiting on the helper")
+        script.whenParked = { parkedScan.fulfill() }
+        browser.rescanDisplayFolder()
+        await fulfillment(of: [parkedScan], timeout: 5)
+        XCTAssertTrue(browser.rescanBusy)
+        await browser.organizeDisplayFolder(repeating: false)
+        let review = root.appendingPathComponent("Photos/_Review/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: review), Data("a".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parked.path))
+        let organized = "Organized the first page, 1 photo. 1 went to Photos/_Review."
+        XCTAssertEqual(browser.notice, organized)
+        XCTAssertFalse(browser.organizeBusy)
+        gate.release()
+        for _ in 0..<40 where browser.rescanBusy {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(browser.rescanBusy)
+        XCTAssertEqual(browser.notice, organized)
+        XCTAssertNil(browser.rescanMeter)
+    }
 }
 
 @MainActor
@@ -178,6 +219,58 @@ final class OrganizeContinuesTests: XCTestCase {
         let queued = LibraryActivity.load(root: root).flatMap(\.paths)
         XCTAssertTrue(queued.contains("Photos/Inbox/photo-000.jpg") || script.pageBodies.contains { $0.contains("photo-000") })
         XCTAssertTrue(queued.contains { $0.hasPrefix("Photos/_Review/") } || script.pageBodies.contains { $0.contains("Photos/_Review") || $0.contains("Photos\\/_Review") })
+    }
+
+    func testDatedVideoGoesToTheVideoFolderAndAnUndatedVideoStays() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-video-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("a".utf8).write(to: inbox.appendingPathComponent("a.jpg"))
+        try datedMovie().write(to: inbox.appendingPathComponent("clip.mov"))
+        try Data("b".utf8).write(to: inbox.appendingPathComponent("nodate.mov"))
+        let gate = MoveRescanGate()
+        let script = OrganizeCatalogScript(gate: gate)
+        defer { gate.release() }
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/Inbox"
+        await browser.reload(media: "photo")
+        await browser.organizeDisplayFolder(repeating: true)
+        let videoFolder = root.appendingPathComponent("Photos/2010/2010-07-17 Video/clip.mov")
+        XCTAssertEqual(try Data(contentsOf: videoFolder), datedMovie())
+        XCTAssertEqual(try Data(contentsOf: inbox.appendingPathComponent("nodate.mov")), Data("b".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("clip.mov").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("a.jpg").path))
+        let review = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Photos/_Review").path)
+        XCTAssertEqual(review, ["a.jpg"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/2010/2010-07-17/clip.mov").path))
+    }
+
+    /// Seconds from 1904-01-01 UTC to 2010-07-17 14:21:17 UTC.
+    private func datedMovie() -> Data {
+        let created = Data([0xC8, 0x67, 0x6C, 0xDD])
+        var payload = Data(count: 4)
+        payload.append(created)
+        payload.append(created)
+        payload.append(contentsOf: [0x00, 0x01, 0x5F, 0x90])
+        payload.append(contentsOf: [0x00, 0x07, 0xB0, 0xC0])
+        return box("moov", box("mvhd", payload))
+    }
+
+    private func box(_ type: String, _ payload: Data) -> Data {
+        var data = Data()
+        var size = UInt32(8 + payload.count).bigEndian
+        withUnsafeBytes(of: &size) { data.append(contentsOf: $0) }
+        data.append(Data(type.utf8))
+        data.append(payload)
+        return data
     }
 }
 

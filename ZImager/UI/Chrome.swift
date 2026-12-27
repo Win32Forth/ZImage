@@ -778,7 +778,7 @@ final class EditorModel {
     }
 
     /// Moves the selection into the named folder. Unchecked creates it under the opened root.
-    /// Checked creates it inside the folder on screen.
+    /// A path such as `2010/2010-05-31` is created there too. Checked creates it inside the folder on screen.
     func moveSelectedFolderFiles(to typed: String, subfolder: Bool) {
         guard !showsDiskMergePreview, !mergePreviewBusy, !folderRotateBusy, !exportBusy else {
             folderRotateNote = "An export is already running."
