@@ -136,6 +136,113 @@ final class MoveDuringRescanTests: XCTestCase {
     }
 }
 
+@MainActor
+final class OrganizeContinuesTests: XCTestCase {
+    func testContinueRecordsMovedPathsAndReadsTheNextPage() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-pages-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let count = FolderPage.limit + 1
+        for number in 0..<count {
+            let name = String(format: "photo-%03d.jpg", number)
+            try Data("a".utf8).write(to: inbox.appendingPathComponent(name))
+        }
+        let gate = MoveRescanGate()
+        let script = OrganizeCatalogScript(gate: gate)
+        defer { gate.release() }
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/Inbox"
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.rows.count, FolderPage.limit)
+        let finished = expectation(description: "organize finishes both pages without waiting on the catalog")
+        Task { @MainActor in
+            await browser.organizeDisplayFolder(repeating: true)
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 8)
+        let review = root.appendingPathComponent("Photos/_Review", isDirectory: true)
+        let moved = try FileManager.default.contentsOfDirectory(atPath: review.path)
+        XCTAssertEqual(moved.count, count)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
+        XCTAssertEqual(browser.notice, "Organized 2 pages, \(count) photos. \(count) went to Photos/_Review.")
+        XCTAssertEqual(script.fullRescans, 0)
+        XCTAssertFalse(browser.organizeBusy)
+        let queued = LibraryActivity.load(root: root).flatMap(\.paths)
+        XCTAssertTrue(queued.contains("Photos/Inbox/photo-000.jpg") || script.pageBodies.contains { $0.contains("photo-000") })
+        XCTAssertTrue(queued.contains { $0.hasPrefix("Photos/_Review/") } || script.pageBodies.contains { $0.contains("Photos/_Review") || $0.contains("Photos\\/_Review") })
+    }
+}
+
+private final class OrganizeCatalogScript: @unchecked Sendable {
+    let gate: MoveRescanGate
+    private let lock = NSLock()
+    private var pages: [String] = []
+    private var full = 0
+
+    init(gate: MoveRescanGate) {
+        self.gate = gate
+    }
+
+    var pageBodies: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return pages
+    }
+
+    var fullRescans: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return full
+    }
+
+    private static func bodyText(_ request: URLRequest) -> String {
+        if let data = request.httpBody, let text = String(data: data, encoding: .utf8), !text.isEmpty {
+            return text
+        }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1024)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let count = stream.read(buffer, maxLength: 1024)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func send(_ request: URLRequest) async throws -> HelperResponse {
+        let path = request.url?.path ?? ""
+        if path == "/v1/folders/rescan-page" {
+            let text = Self.bodyText(request)
+            lock.lock()
+            pages.append(text)
+            lock.unlock()
+            await gate.wait()
+            let applied = Data(#"{"prefix":"Photos","runState":"completed","phase":"scanning","done":1,"total":1,"added":1,"removed":1,"applied":true}"#.utf8)
+            return HelperResponse(status: 200, body: applied)
+        }
+        if path == "/v1/folders/rescan" {
+            lock.lock()
+            full += 1
+            lock.unlock()
+            let done = Data(#"{"prefix":"Photos","runState":"completed","phase":"removing","done":1,"total":1,"added":0,"removed":0}"#.utf8)
+            return HelperResponse(status: 200, body: done)
+        }
+        return HelperResponse(status: 404, body: Data())
+    }
+}
+
 private final class MoveRescanGate: @unchecked Sendable {
     private let lock = NSLock()
     private var waiters: [CheckedContinuation<Void, Never>] = []

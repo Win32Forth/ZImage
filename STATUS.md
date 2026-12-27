@@ -14,6 +14,12 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-27 — ZImager 2.2.3 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.3-macOS.dmg` and GitHub release v2.2.3.
+- Notes: The disk image is `Releases/ZImager-2.2.3-macOS.dmg`, sha256 `77d4edc3e40a90dde3703d3a2f1c47a954695fe10a89f76b0015291724422e12`, 31136960 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.3-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `7dd67cae-99f5-494e-8323-aacd557f9a6c` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `0d3501e2-1707-4572-9ecb-7613d3ff108c` Accepted. Marketing version 2.2.3 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 27, 2026. Continue on Organize keeps going after each page of 200. It does not wait for the catalog to record those moves. The helper records the moved paths after Organize finishes. `PossibleFeatures.md` is not part of this app. The 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
+
 ## 2026-12-26 — ZImager 2.2.2 disk image
 
 - Status: done

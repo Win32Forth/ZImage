@@ -2361,6 +2361,8 @@ final class LibraryBrowser {
     /// Two folders for the same day leave the photo where it is.
     /// A photo already in that folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
     /// A moved duplicate leaves its preview in Photos/_Duplicates.
+    /// After a page that moved files, the catalog records those paths and the next page starts.
+    /// The source folder and each day folder are not walked.
     func organizeDisplayFolder(repeating: Bool) async {
         guard !isMirror else { return }
         guard !organizeBusy, !dateBusy, !removalBusy, !cleanBusy, !rescanBusy, !moveBusy, !mergeBusy else { return }
@@ -2429,21 +2431,9 @@ final class LibraryBrowser {
             shared += step.shared
             if step.stopped { stopped = true }
             if step.confidenceMissed { confidenceMissed = true }
-            let running = FolderOrganize.summary(
-                reviewed: reviewed,
-                dated: dated,
-                duplicates: duplicates,
-                stayed: stayed,
-                confirmed: confirmed,
-                pages: pages,
-                confidenceMissed: confidenceMissed,
-                shared: shared
-            )
             let moved = step.reviewed + step.dated + step.duplicates > 0
             if moved {
-                let prefixes = FolderMove.rescanPrefixes(displayFolder: displayFolder, destinations: step.destinations)
-                organizeMeter = nil
-                await refreshOrganizedFolders(prefixes, notice: running, previews: step.carried)
+                await recordOrganizedMoves(step.catalogPaths, done: seen.count, total: folderCount)
                 needsReload = false
                 pageIndex = 0
             } else {
@@ -2473,8 +2463,11 @@ final class LibraryBrowser {
         }
         if needsReload {
             organizeMeter = nil
-            await refreshOrganizedFolders([], notice: done, previews: [])
+            resetFolderPages()
+            await reload(media: "photo")
         }
+        // The moved paths are already listed. Writing them does not hold up the next page.
+        Task { await drainActivities() }
         notice = done
     }
 
@@ -2487,8 +2480,8 @@ final class LibraryBrowser {
         var shared = 0
         var confidenceMissed = false
         var stopped = false
-        var destinations: [String] = []
-        var carried: [(path: String, jpeg: Data)] = []
+        /// Paths that left, arrived, or were written as a duplicate reference.
+        var catalogPaths: [String] = []
     }
 
     private enum OrganizeConfirm {
@@ -2657,21 +2650,14 @@ final class LibraryBrowser {
                 } else {
                     step.dated += 1
                 }
-                if let preview = scan.preview {
-                    step.carried.append((placed, preview))
-                }
-                let parent = (placed as NSString).deletingLastPathComponent
-                if !step.destinations.contains(parent) {
-                    step.destinations.append(parent)
-                }
+                step.catalogPaths.append(rel)
+                step.catalogPaths.append(placed)
             } else {
                 step.stayed += 1
             }
-            if move.reference != nil {
+            if let reference = move.reference {
                 step.duplicates += 1
-                if !step.destinations.contains(FolderOrganize.duplicatesFolder) {
-                    step.destinations.append(FolderOrganize.duplicatesFolder)
-                }
+                step.catalogPaths.append(reference)
             }
             markOrganized(asset.uid, status: "Moving \(fileName) to \(directory)", seen: &seen, folderCount: folderCount)
         }
@@ -2734,55 +2720,19 @@ final class LibraryBrowser {
         notice = rescanProgressCaption(meter)
     }
 
-    /// Walks the folders that gained or lost a file, then puts each saved preview on the moved photo.
-    private func refreshOrganizedFolders(_ prefixes: [String], notice done: String, previews: [(path: String, jpeg: Data)]) async {
-        guard !prefixes.isEmpty else {
-            notice = done
-            resetFolderPages()
-            await reload(media: "photo")
-            notice = done
-            return
+    /// Remembers the files that left and the files that arrived, then reads the folder again.
+    /// The helper records those paths later. This does not walk the source folder or each day folder,
+    /// and it does not wait for that write.
+    private func recordOrganizedMoves(_ paths: [String], done: Int, total: Int) async {
+        var unique: [String] = []
+        var known = Set<String>()
+        for path in paths where known.insert(path).inserted {
+            unique.append(path)
         }
-        guard !rescanBusy else {
-            notice = done
-            return
-        }
-        rescanBusy = true
-        rescanGeneration += 1
-        let generation = rescanGeneration
-        var catalogued = true
-        for folder in prefixes {
-            guard generation == rescanGeneration else { return }
-            rescanMeter = TouchupMeter(title: "Rescanning \(folder)", done: 0, total: 0, fraction: nil)
-            let ok = await runFolderRescan(generation: generation, folder: folder, announce: false, reloadGrid: false)
-            if !ok {
-                catalogued = false
-                break
-            }
-        }
-        guard generation == rescanGeneration else { return }
-        rescanMeter = nil
-        rescanBusy = false
-        if catalogued {
-            for (index, item) in previews.enumerated() {
-                showOrganize(status: "Saving the preview", done: index, total: max(previews.count, 1))
-                await restoreMovedPreview(path: item.path, jpeg: item.jpeg)
-            }
-        }
-        organizeMeter = nil
-        let line = catalogued ? done : done + " The folder was not rescanned."
-        notice = line
+        showOrganize(status: "Reading the next page", done: done, total: total)
+        LibraryActivity.enqueue(paths: unique, root: libraryRoot)
         resetFolderPages()
         await reload(media: "photo")
-        notice = line
-    }
-
-    /// The moved file has a new catalog row. The preview JPEG is stored on that row when the helper can see the path.
-    private func restoreMovedPreview(path: String, jpeg: Data) async {
-        guard let body = FolderOrganize.previewFacts(jpeg: jpeg) else { return }
-        guard let page = try? await client.assets(matching: path) else { return }
-        guard let asset = page.rows.first(where: { $0.relPath == path }) else { return }
-        _ = try? await client.putFacts(uid: asset.uid, body: body)
     }
 
     /// Deletes `folder` and the folders inside it when they contain no files. Photos stays.
