@@ -12,7 +12,9 @@ final class EmptyFolderCleanTests: XCTestCase {
         try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         let photo = day.appendingPathComponent("photo.jpg")
+        let pict = day.appendingPathComponent("scan.pict")
         try Data("photo".utf8).write(to: photo)
+        try Data("pict".utf8).write(to: pict)
         try Data("keep".utf8).write(to: year.appendingPathComponent(".DS_Store"))
 
         let outcome = EmptyFolderClean.removeEmpty(libraryRoot: root, folder: "Photos/Year")
@@ -21,6 +23,12 @@ final class EmptyFolderCleanTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: year.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: day.path))
         XCTAssertEqual(try Data(contentsOf: photo), Data("photo".utf8))
+        XCTAssertEqual(try Data(contentsOf: pict), Data("pict".utf8))
+        XCTAssertFalse(EmptyFolderClean.lacksExtension("photo.jpg"))
+        XCTAssertTrue(EmptyFolderClean.lacksExtension("photo."))
+        XCTAssertTrue(EmptyFolderClean.lacksExtension("kodak"))
+        XCTAssertFalse(EmptyFolderClean.lacksExtension(".keep"))
+        XCTAssertFalse(EmptyFolderClean.lacksExtension(".DS_Store"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: year.appendingPathComponent(".DS_Store").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: empty.path))
         XCTAssertEqual(outcome.removedFiles, 1)
@@ -37,6 +45,35 @@ final class EmptyFolderCleanTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: empty.path))
         XCTAssertEqual(EmptyFolderClean.summary(removed: 1, failed: 0), "Deleted 1 empty folder.")
         XCTAssertEqual(EmptyFolderClean.summary(removed: 0, failed: 0), "No empty folders were deleted.")
+    }
+
+    func testAFileWithNoExtensionIsDeletedUnlessItIsAnImage() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Photos/Loose", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let jpeg = folder.appendingPathComponent("scan.")
+        let tiff = folder.appendingPathComponent("kodak")
+        let note = folder.appendingPathComponent("readme")
+        let pict = folder.appendingPathComponent("drawing.")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: jpeg)
+        try Data([0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08]).write(to: tiff)
+        try Data("notes".utf8).write(to: note)
+        var pictBytes = Data(count: 512)
+        pictBytes.append(contentsOf: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00, 0x11, 0x02, 0xFF])
+        try pictBytes.write(to: pict)
+        let outcome = EmptyFolderClean.removeEmpty(libraryRoot: root, folder: "Photos/Loose")
+        XCTAssertEqual(outcome.removedPlain, 1)
+        XCTAssertEqual(outcome.removedFiles, 0)
+        XCTAssertTrue(outcome.removed.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: jpeg), Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        XCTAssertEqual(try Data(contentsOf: tiff), Data([0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08]))
+        XCTAssertEqual(try Data(contentsOf: pict), pictBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertEqual(
+            EmptyFolderClean.summary(removed: 0, failed: 0, plain: 1),
+            "Deleted 1 file with no extension."
+        )
     }
 
     func testAHiddenFileKeepsTheFolder() throws {

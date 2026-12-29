@@ -3,12 +3,14 @@ import Foundation
 
 /// Deletes the selected folder and the folders inside it when they contain no files.
 /// Thumbs.db, desktop.ini, .DS_Store, and AppleDouble files are deleted first.
-/// Any other file keeps its folder. Photos itself stays.
+/// A file with no extension is deleted when its header is not a photo or a video.
+/// A photo, a video, and any other named file keep the folder. Photos itself stays.
 /// A symbolic link is left in place and is not followed. `rmdir` refuses a folder that is not empty.
 nonisolated enum EmptyFolderClean {
     struct Outcome: Equatable, Sendable {
         var removed: [String] = []
         var removedFiles = 0
+        var removedPlain = 0
         var failed = 0
         var missing = false
     }
@@ -43,6 +45,30 @@ nonisolated enum EmptyFolderClean {
         return outcome
     }
 
+    /// The last component has no extension. `photo.` and `kodak` qualify. `photo.jpg` does not.
+    /// A hidden name such as `.keep` stays. `.DS_Store` is removed by name, not by this check.
+    static func lacksExtension(_ name: String) -> Bool {
+        guard !name.hasPrefix(".") else { return false }
+        return (name as NSString).pathExtension.isEmpty
+    }
+
+    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, AVIF, PSD, PICT, or a movie header.
+    /// An unreadable file stays, so Clean does not delete a photo it could not inspect.
+    static func isImageOrVideo(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return true }
+        defer { try? handle.close() }
+        let head = (try? handle.read(upToCount: 64)) ?? Data()
+        if imageOrVideo(head) { return true }
+        guard head.count >= 32, head.prefix(32).allSatisfy({ $0 == 0 }) else { return false }
+        do {
+            try handle.seek(toOffset: 512)
+        } catch {
+            return true
+        }
+        let pict = (try? handle.read(upToCount: 16)) ?? Data()
+        return pictVersion(pict)
+    }
+
     /// A leftover catalog file. A photograph, a video, and any other name stay.
     static func isClutter(_ name: String) -> Bool {
         let lower = name.lowercased()
@@ -52,8 +78,8 @@ nonisolated enum EmptyFolderClean {
         return name.hasPrefix("._") && name.count > 2
     }
 
-    static func summary(removed: Int, failed: Int, files: Int = 0) -> String {
-        if files == 0 {
+    static func summary(removed: Int, failed: Int, files: Int = 0, plain: Int = 0) -> String {
+        if files == 0 && plain == 0 {
             if removed == 0 && failed == 0 {
                 return "No empty folders were deleted."
             }
@@ -69,7 +95,12 @@ nonisolated enum EmptyFolderClean {
         if removed > 0 {
             parts.append(removed == 1 ? "Deleted 1 empty folder." : "Deleted \(removed.formatted()) empty folders.")
         }
-        parts.append(files == 1 ? "Deleted 1 hidden file." : "Deleted \(files.formatted()) hidden files.")
+        if files > 0 {
+            parts.append(files == 1 ? "Deleted 1 hidden file." : "Deleted \(files.formatted()) hidden files.")
+        }
+        if plain > 0 {
+            parts.append(plain == 1 ? "Deleted 1 file with no extension." : "Deleted \(plain.formatted()) files with no extension.")
+        }
         if failed > 0 {
             parts.append(failed == 1 ? "1 folder could not be deleted." : "\(failed.formatted()) folders could not be deleted.")
         }
@@ -108,6 +139,10 @@ nonisolated enum EmptyFolderClean {
             if values?.isDirectory != true {
                 if isClutter(name), removeClutterFile(item) {
                     outcome.removedFiles += 1
+                    continue
+                }
+                if lacksExtension(name), !isImageOrVideo(at: item), removeClutterFile(item) {
+                    outcome.removedPlain += 1
                     continue
                 }
                 blocked = true
@@ -185,5 +220,41 @@ nonisolated enum EmptyFolderClean {
             url = resolved
         }
         return nil
+    }
+
+    private static func imageOrVideo(_ head: Data) -> Bool {
+        if head.starts(with: [0xFF, 0xD8, 0xFF]) { return true }
+        if head.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return true }
+        if head.starts(with: Data("GIF87a".utf8)) || head.starts(with: Data("GIF89a".utf8)) { return true }
+        if head.starts(with: Data("BM".utf8)) { return true }
+        if head.starts(with: [0x49, 0x49, 0x2A, 0x00]) || head.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return true }
+        if head.starts(with: Data("8BPS".utf8)) { return true }
+        if head.count >= 12, head.prefix(4) == Data("RIFF".utf8) {
+            let kind = head.subdata(in: 8..<12)
+            if kind == Data("WEBP".utf8) || kind == Data("AVI ".utf8) { return true }
+        }
+        if head.count >= 4, head.starts(with: [0x1A, 0x45, 0xDF, 0xA3]) { return true }
+        if let brand = ftypBrand(head) {
+            let images: Set<String> = ["heic", "heix", "hevc", "hevx", "heim", "heis", "avif", "mif1", "msf1"]
+            let videos: Set<String> = ["qt  ", "mp41", "mp42", "isom", "iso2", "M4V ", "M4VH", "MSNV"]
+            return images.contains(brand) || videos.contains(brand)
+        }
+        return false
+    }
+
+    /// The 4-character brand after `ftyp`, when those bytes are present.
+    private static func ftypBrand(_ head: Data) -> String? {
+        guard head.count >= 12 else { return nil }
+        let window = head.prefix(16)
+        guard let range = window.range(of: Data("ftyp".utf8)), range.lowerBound >= 4 else { return nil }
+        let start = range.upperBound
+        guard start + 4 <= head.count else { return nil }
+        return String(data: head.subdata(in: start..<(start + 4)), encoding: .ascii)
+    }
+
+    /// A PICT version opcode after the 512-byte file header and the picture frame.
+    private static func pictVersion(_ pict: Data) -> Bool {
+        guard pict.count >= 14 else { return false }
+        return pict[10] == 0x00 && pict[11] == 0x11 && pict[12] == 0x02 && pict[13] == 0xFF
     }
 }

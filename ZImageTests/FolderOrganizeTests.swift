@@ -1,8 +1,17 @@
 import XCTest
 @testable import ZImager
 
+enum FileDateStamp {
+    static func set(_ url: URL, year: Int, month: Int, day: Int) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)))
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+}
+
 final class FolderOrganizeTests: XCTestCase {
-    func testCatalogDateWinsAndInvalidDaysAreRefused() {
+    func testCatalogDateWinsAndInvalidDaysAreRefused() throws {
         let header = [
             "DateTimeOriginal 1999:01:02 00:00:00",
             "DateTimeDigitized 1998:03:04 00:00:00",
@@ -22,6 +31,27 @@ final class FolderOrganizeTests: XCTestCase {
             "Photos/2011/2011-05-06"
         )
         XCTAssertNil(FolderOrganize.day(catalog: nil, headerLines: []))
+        let stamped = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-file-day-\(UUID().uuidString).jpg")
+        try Data("a".utf8).write(to: stamped)
+        defer { try? FileManager.default.removeItem(at: stamped) }
+        try FileDateStamp.set(stamped, year: 1999, month: 3, day: 2)
+        XCTAssertEqual(
+            FolderOrganize.day(catalog: nil, headerLines: [], fileURL: stamped)?.folder,
+            "Photos/1999/1999-03-02"
+        )
+        XCTAssertEqual(
+            FolderOrganize.day(catalog: "2024-06-15T12:00:00Z", headerLines: [], fileURL: stamped)?.folder,
+            "Photos/2024/2024-06-15"
+        )
+        XCTAssertEqual(
+            FolderOrganize.day(catalog: nil, headerLines: ["DateTimeOriginal 2010:03:04 01:02:03"], fileURL: stamped)?.folder,
+            "Photos/2010/2010-03-04"
+        )
+        try FileDateStamp.set(stamped, year: 2200, month: 1, day: 1)
+        let reread = URL(fileURLWithPath: stamped.path)
+        XCTAssertNil(FolderOrganize.day(catalog: nil, headerLines: [], fileURL: reread))
+        let shown = FileDateFacts.line(for: reread)
+        XCTAssertTrue(shown.hasPrefix("File date 2200-01-01 "), shown)
         XCTAssertNil(FolderOrganize.day(catalog: "0000:00:00 00:00:00", headerLines: []))
         XCTAssertNil(FolderOrganize.day(catalog: "2024-02-31", headerLines: []))
         XCTAssertNil(FolderOrganize.day(catalog: "1700-01-01", headerLines: []))
@@ -199,5 +229,71 @@ final class FolderOrganizeTests: XCTestCase {
             FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 2, confirmed: 2),
             "Organized the first page, 2 photos. 2 catalog confidence values were set to 1.00. 2 stayed."
         )
+    }
+
+    func testEventFolderNamesUseTheStandardDate() {
+        func name(_ raw: String) -> String? {
+            FolderOrganize.eventFolder(named: raw)?.name
+        }
+        XCTAssertEqual(name("2023-01-01 CTHD Bike Blessing"), "2023-01-01 CTHD Bike Blessing")
+        XCTAssertEqual(name("20231118_100_PANA Chili Cookoff"), "2023-11-18 Chili Cookoff")
+        XCTAssertEqual(name("2023-11-18_100_PANA first GX85"), "2023-11-18 first GX85")
+        XCTAssertEqual(name("2024-01-06-100_PANA 18MM F6.3"), "2024-01-06 18MM F6.3")
+        XCTAssertEqual(name("20231214_NightShot"), "2023-12-14 NightShot")
+        XCTAssertEqual(name("20231217 Night"), "2023-12-17 Night")
+        XCTAssertEqual(name("20231128 _whitmyer pan"), "2023-11-28 whitmyer pan")
+        XCTAssertEqual(name("20231225_from 1970s"), "2023-12-25 from 1970s")
+        XCTAssertEqual(name("20231118_101_PANA Test"), "2023-11-18 Test")
+        XCTAssertEqual(name("20231214_100_SONY Test"), "2023-12-14 100_SONY Test")
+        XCTAssertEqual(name("20231118_100_PANA"), "2023-11-18")
+        XCTAssertNil(name("2013"))
+        XCTAssertNil(name("2024"))
+        XCTAssertNil(name("2023-01-01"))
+        XCTAssertNil(name("2023-01-01 Video"))
+        XCTAssertNil(name("20230231_Nope"))
+        XCTAssertNil(name("2023-13-01"))
+        XCTAssertNil(name("2023-01-01-CTHD"))
+        XCTAssertEqual(
+            FolderOrganize.eventFolder(named: "20231118_100_PANA Chili Cookoff")?.relative,
+            "Photos/2023/2023-11-18 Chili Cookoff"
+        )
+    }
+
+    func testAnEventFolderMovesAsOneDirectory() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-event-dir-\(UUID().uuidString)", isDirectory: true)
+        let inside = root.appendingPathComponent("Photos/Photos 2023/20231225_from 1970s/inside", isDirectory: true)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = inside.appendingPathComponent("a.jpg")
+        try Data("keep".utf8).write(to: photo)
+        try FileDateStamp.set(photo, year: 1974, month: 6, day: 1)
+        let before = try XCTUnwrap(FolderOrganize.fileDate(of: photo))
+        let source = "Photos/Photos 2023/20231225_from 1970s"
+        XCTAssertEqual(
+            FolderOrganize.placeEventDirectory(libraryRoot: root, relative: source),
+            .moved(from: source, to: "Photos/2023/2023-12-25 from 1970s")
+        )
+        let moved = root.appendingPathComponent("Photos/2023/2023-12-25 from 1970s/inside/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: moved), Data("keep".utf8))
+        let after = try XCTUnwrap(FolderOrganize.fileDate(of: URL(fileURLWithPath: moved.path)))
+        XCTAssertEqual(after, before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        XCTAssertEqual(
+            FolderOrganize.placeEventDirectory(libraryRoot: root, relative: "Photos/2023/2023-12-25 from 1970s"),
+            .stayed
+        )
+        let parked = root.appendingPathComponent("Photos/2023/2023-12-14 NightShot", isDirectory: true)
+        try FileManager.default.createDirectory(at: parked, withIntermediateDirectories: true)
+        try Data("there".utf8).write(to: parked.appendingPathComponent("keep.jpg"))
+        let blockedDir = root.appendingPathComponent("Photos/Photos 2023/20231214_NightShot/nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: blockedDir, withIntermediateDirectories: true)
+        let stayed = blockedDir.appendingPathComponent("stay.jpg")
+        try Data("source".utf8).write(to: stayed)
+        let blocked = "Photos/Photos 2023/20231214_NightShot"
+        XCTAssertEqual(FolderOrganize.placeEventDirectory(libraryRoot: root, relative: blocked), .blocked)
+        XCTAssertEqual(try Data(contentsOf: stayed), Data("source".utf8))
+        XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("keep.jpg")), Data("there".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parked.appendingPathComponent("stay.jpg").path))
     }
 }

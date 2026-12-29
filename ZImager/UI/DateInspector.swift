@@ -8,6 +8,7 @@ struct DateInspector: View {
     var allowsDateEdits = true
     @State private var captureText = ""
     @State private var header = ReviewHeaderFacts(opened: false, lines: [])
+    @State private var fileDateLine = ""
     @State private var confirmsOrganize = false
     @State private var organizeFolder = ""
     @State private var confirmsEmptyClean = false
@@ -51,7 +52,7 @@ struct DateInspector: View {
             .keyboardShortcut(.defaultAction)
             Button("No", role: .cancel) {}
         } message: {
-            Text("This reads the first page of photos in this folder. A photo with no date goes to Photos/_Review. A photo with a date goes to Photos/YYYY/YYYY-MM-DD. A photo already in that year and day folder stays there. When DateTimeOriginal, DateTimeDigitized, or DateTime matches that folder and catalog confidence is 0.00, confidence becomes 1.00. A photo that moves and matches another file of the same size leaves a preview in Photos/_Duplicates. Yes does this page. Continue does this page and the pages after it, and stops when a page neither moves a photo nor raises confidence. A large folder can take a long time. No leaves every file where it is.")
+            Text("This reads the first page of photos in this folder. A photo with a capture date goes to Photos/YYYY/YYYY-MM-DD. A photo with no capture date uses its file date for that folder, including photos already in Photos/_Review. A photo with neither date goes to Photos/_Review. A photo already in that year and day folder stays there. When DateTimeOriginal, DateTimeDigitized, or DateTime matches that folder and catalog confidence is 0.00, confidence becomes 1.00. A photo that moves and matches another file of the same size leaves a preview in Photos/_Duplicates. Yes does this page. When this folder has no photos of its own, Yes reads the first 200 photos in the folders inside it. Continue reads every page here and in the folders inside those folders. Photos/_Duplicates and Photos/_Removed are left alone. A dated event folder moves into Photos/YYYY as one folder. Its name becomes YYYY-MM-DD and the event name. An underscore after the date becomes a space, and a camera token such as 100_PANA is removed. Files and folders inside that event folder stay as they are. A name already used in the year folder is left where it is. A large folder can take a long time. No leaves every file where it is.")
         }
         .alert(
             "Clean empty folders in \(cleanFolder)?",
@@ -63,7 +64,7 @@ struct DateInspector: View {
             }
             Button("No", role: .cancel) {}
         } message: {
-            Text("This deletes Thumbs.db, desktop.ini, .DS_Store, and AppleDouble files in that folder and its subfolders. It then deletes a folder that has nothing else in it. A photo or any other file keeps its folder. No photo is deleted. Photos itself stays.")
+            Text("This deletes Thumbs.db, desktop.ini, .DS_Store, and AppleDouble files in that folder and its subfolders. It also deletes a file with no extension when that file is not a photo or a video. It then deletes a folder that has nothing else in it. A photo or a video keeps its folder. No photo is deleted. Photos itself stays.")
         }
         .task(id: browser.selectedUID) {
             await showSelection()
@@ -111,6 +112,9 @@ struct DateInspector: View {
             ForEach(header.lines, id: \.self) { line in
                 inspectorLine(line)
             }
+            if !fileDateLine.isEmpty {
+                inspectorLine(fileDateLine)
+            }
             if header.opened && !header.hasDate && !selectedIsVideo {
                 inspectorLine("No DateTimeOriginal, DateTimeDigitized, or DateTime tag was in the file header.")
             }
@@ -140,7 +144,7 @@ struct DateInspector: View {
                 }
                 .disabled(!browser.canOrganizeFirstPage() || browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.moveBusy || browser.mergeBusy)
                 .accessibilityIdentifier("Organize")
-                .help("Asks before it reads this folder. A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD. A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays. A file already in its chosen folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. Continue does this page and the pages after it. No leaves every file where it is. A folder rescan does not turn this off.")
+                .help("Asks before it reads this folder. A photo with a capture date goes to Photos/YYYY/YYYY-MM-DD. A photo with no capture date uses its file date, including when this folder is Photos/_Review. A photo with neither date goes to Photos/_Review. A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays. A file already in its chosen folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00. Yes does this page. When this folder has no photos of its own, Yes reads the first 200 photos in the folders inside it. Continue also reads the folders inside this folder. Photos/_Duplicates and Photos/_Removed are left alone. A dated event folder moves into Photos/YYYY as one folder. Its name becomes YYYY-MM-DD and the event name. An underscore after the date becomes a space, and a camera token such as 100_PANA is removed. Files and folders inside that event folder stay as they are. A name already used in the year folder is left where it is. No leaves every file where it is. A folder rescan does not turn this off.")
                 Button("Stop") {
                     browser.stopOrganize()
                 }
@@ -154,7 +158,7 @@ struct DateInspector: View {
             }
             .disabled(browser.organizeBusy || browser.dateBusy || browser.removalBusy || browser.cleanBusy || browser.rescanBusy || browser.moveBusy || browser.mergeBusy)
             .accessibilityIdentifier("Clean")
-            .help("Deletes Thumbs.db, desktop.ini, .DS_Store, and AppleDouble files, then deletes this folder and its subfolders when nothing else remains. A photo or any other file keeps its folder.")
+            .help("Deletes Thumbs.db, desktop.ini, .DS_Store, and AppleDouble files, and a file with no extension when it is not a photo or a video. Then deletes this folder and its subfolders when nothing else remains. A photo or a video keeps its folder.")
         }
         if showsUserConfidence {
             Text("Confidence 1.0")
@@ -176,6 +180,7 @@ struct DateInspector: View {
 
     private func showSelection() async {
         header = ReviewHeaderFacts(opened: false, lines: [])
+        fileDateLine = ""
         let uid = browser.selectedUID
         captureText = ReviewCatalogFacts.editableDate(selectedAsset?.captureTime)
         await browser.ensurePreview(for: uid)
@@ -184,13 +189,12 @@ struct DateInspector: View {
         }
         let video = selectedIsVideo
         let facts = await Task.detached(priority: .userInitiated) {
-            if video {
-                return MovieHeaderFacts.read(url)
-            }
-            return ReviewHeaderFacts.read(url)
+            let header = video ? MovieHeaderFacts.read(url) : ReviewHeaderFacts.read(url)
+            return (header, FileDateFacts.line(for: url))
         }.value
         if browser.selectedUID == uid {
-            header = facts
+            header = facts.0
+            fileDateLine = facts.1
         }
     }
 
@@ -650,6 +654,18 @@ enum ReviewCatalogFacts {
             }
         }
         return captureTime
+    }
+}
+
+enum FileDateFacts {
+    /// The modification date, shown as a local date and time. Creation date is used when modification is missing.
+    static func line(for url: URL) -> String {
+        guard let date = FolderOrganize.fileDate(of: url) else {
+            return "No file date is stored."
+        }
+        let stamp = FolderOrganize.fileStamp(date)
+        guard !stamp.isEmpty else { return "No file date is stored." }
+        return "File date \(stamp)"
     }
 }
 

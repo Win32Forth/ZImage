@@ -954,6 +954,8 @@ final class LibraryBrowser {
     private var stillPages: [[LibraryAsset]] = []
     private var pageCursors: [String?] = []
     private var folderVideos: [LibraryAsset] = []
+    /// The open folder contains a child folder Organize can enter.
+    private(set) var folderHasSubfolders = false
     private var folderListKey = ""
     /// Bumped when a new folder read replaces one that is still counting.
     private var folderListToken = 0
@@ -1579,6 +1581,7 @@ final class LibraryBrowser {
         stillPages = []
         pageCursors = []
         folderVideos = []
+        folderHasSubfolders = false
         folderPhotoTotal = nil
         folderPageCounting = true
         if usesShareListing(folder) {
@@ -1889,6 +1892,7 @@ final class LibraryBrowser {
             }
             return .kept
         }
+        folderHasSubfolders = !listed.subfolders.isEmpty
         if listed.stills.isEmpty && listed.videos.isEmpty {
             stillPages = []
             pageCursors = []
@@ -2356,7 +2360,7 @@ final class LibraryBrowser {
 
     /// The first page of stills in the open folder. Later pages wait for the next Organize.
     func canOrganizeFirstPage() -> Bool {
-        !isMirror && librarySection == "Photos" && FolderOrganize.allows(displayFolder) && !organizePage().isEmpty
+        !isMirror && librarySection == "Photos" && FolderOrganize.allows(displayFolder) && (!organizePage().isEmpty || folderHasSubfolders)
     }
 
     /// Stop finishes the photo already being read or moved, then leaves the rest where they are.
@@ -2371,9 +2375,16 @@ final class LibraryBrowser {
     }
 
     /// Yes reads the first page. Continue reads that page and the pages after it.
-    /// A photo with no date goes to Photos/_Review. A dated photo goes to Photos/YYYY/YYYY-MM-DD.
+    /// A folder that contains folders is included. Continue reads those folders, and the folders inside them.
+    /// Yes does that too when the open folder has no photos of its own, and then stops after 200 files.
+    /// Photos/_Duplicates and Photos/_Removed are not entered.
+    /// A dated event folder moves as one directory into Photos/YYYY. Its files and subfolders stay as they are.
+    /// The name becomes YYYY-MM-DD and the event name. An underscore after the date becomes a space.
+    /// A camera token such as 100_PANA is removed. A name already in the year folder is left where it is.
+    /// A photo with a capture date goes to Photos/YYYY/YYYY-MM-DD. A photo with no capture date uses its file date for that same folder.
+    /// A photo with neither date goes to Photos/_Review. Organize of Photos/_Review uses the file date the same way.
     /// A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays.
-    /// A photo already in its chosen folder stays. A matching file date can raise catalog confidence from 0.00 to 1.00.
+    /// A photo already in its chosen folder stays. A matching DateTimeOriginal, DateTimeDigitized, or DateTime can raise catalog confidence from 0.00 to 1.00.
     /// A moved duplicate leaves its preview in Photos/_Duplicates.
     /// After a page that moved files, the catalog records those paths and the next page starts.
     /// The source folder and each day folder are not walked.
@@ -2389,10 +2400,20 @@ final class LibraryBrowser {
             notice = "Clear the name filter before Organize."
             return
         }
-        guard !organizePage().isEmpty else {
-            notice = "This folder has no photos or videos on the first page."
-            return
+        let openedEmpty = organizePage().isEmpty
+        let openIsEvent = FolderOrganize.eventFolder(named: (displayFolder as NSString).lastPathComponent) != nil
+        if openedEmpty, !openIsEvent {
+            let root = libraryRoot
+            let folder = displayFolder
+            let children = await Task.detached(priority: .userInitiated) {
+                FolderMediaScan.list(libraryRoot: root, folder: folder, name: nil)?.subfolders ?? []
+            }.value
+            guard displayFolder != DisplayFolder.root, !children.isEmpty else {
+                notice = "This folder has no photos or videos on the first page."
+                return
+            }
         }
+        let descend = displayFolder != DisplayFolder.root && (repeating || openedEmpty)
         organizeBusy = true
         organizeKeepsNotice = true
         organizeStop = false
@@ -2421,6 +2442,30 @@ final class LibraryBrowser {
         var seen: Set<String> = []
         var needsReload = false
         var stopped = false
+        var eventMoved = 0
+        var eventBlocked = 0
+        var eventStayed = 0
+        var eventFailed = 0
+        if openIsEvent {
+            let step = await moveEventFolders([displayFolder], done: 0, total: 0)
+            eventMoved = step.moved
+            eventBlocked = step.blocked
+            eventStayed = step.stayed
+            eventFailed = step.failed
+            stopped = step.stopped
+            notice = FolderOrganize.summary(
+                reviewed: 0,
+                dated: 0,
+                duplicates: 0,
+                stayed: 0,
+                stopped: stopped,
+                eventMoved: eventMoved,
+                eventBlocked: eventBlocked,
+                eventStayed: eventStayed,
+                eventFailed: eventFailed
+            )
+            return
+        }
         while librarySection == "Photos", FolderOrganize.allows(displayFolder), nameFilter.isEmpty {
             if organizeStop {
                 stopped = true
@@ -2460,6 +2505,36 @@ final class LibraryBrowser {
             if stopped { break }
             if !repeating || !progressed { break }
         }
+        if descend, !stopped {
+            await organizeChildFolders(
+                repeating: repeating,
+                folderCount: &folderCount,
+                reviewed: &reviewed,
+                dated: &dated,
+                duplicates: &duplicates,
+                stayed: &stayed,
+                confirmed: &confirmed,
+                shared: &shared,
+                confidenceMissed: &confidenceMissed,
+                acceptConfirm: &acceptConfirm,
+                yearFolders: &yearFolders,
+                pages: &pages,
+                seen: &seen,
+                needsReload: &needsReload,
+                stopped: &stopped,
+                eventMoved: &eventMoved,
+                eventBlocked: &eventBlocked,
+                eventStayed: &eventStayed,
+                eventFailed: &eventFailed
+            )
+        }
+        let events = eventMoved + eventBlocked + eventStayed + eventFailed
+        if pages == 0, events == 0 {
+            notice = stopped
+                ? "Organize stopped before any photo was moved."
+                : "This folder has no photos or videos on the first page."
+            return
+        }
         let done = FolderOrganize.summary(
             reviewed: reviewed,
             dated: dated,
@@ -2469,14 +2544,12 @@ final class LibraryBrowser {
             pages: max(pages, 1),
             confidenceMissed: confidenceMissed,
             shared: shared,
-            stopped: stopped
+            stopped: stopped,
+            eventMoved: eventMoved,
+            eventBlocked: eventBlocked,
+            eventStayed: eventStayed,
+            eventFailed: eventFailed
         )
-        if pages == 0 {
-            notice = stopped
-                ? "Organize stopped before any photo was moved."
-                : "This folder has no photos or videos on the first page."
-            return
-        }
         if needsReload {
             organizeMeter = nil
             resetFolderPages()
@@ -2544,6 +2617,186 @@ final class LibraryBrowser {
         }
     }
 
+    private struct EventMoveCounts {
+        var moved = 0
+        var blocked = 0
+        var stayed = 0
+        var failed = 0
+        var stopped = false
+    }
+
+    /// Moves each dated event folder as one directory. Files and folders inside it are not opened.
+    /// A destination that already exists is left alone. The open folder follows when it is the folder that moved.
+    private func moveEventFolders(_ relatives: [String], done: Int, total: Int) async -> EventMoveCounts {
+        var counts = EventMoveCounts()
+        var paths: [String] = []
+        var tree: [String] = []
+        for relative in relatives {
+            if organizeStop {
+                counts.stopped = true
+                break
+            }
+            let label = (relative as NSString).lastPathComponent
+            showOrganize(status: "Moving \(label)", done: done, total: total)
+            let root = libraryRoot
+            let result = await Task.detached(priority: .userInitiated) {
+                FolderOrganize.placeEventDirectory(libraryRoot: root, relative: relative)
+            }.value
+            switch result {
+            case .moved(let from, let to):
+                counts.moved += 1
+                paths.append(from)
+                paths.append(to)
+                tree.append(from)
+                tree.append(to)
+                if from == displayFolder {
+                    displayFolder = to
+                }
+            case .blocked:
+                counts.blocked += 1
+            case .stayed:
+                counts.stayed += 1
+            case .failed:
+                counts.failed += 1
+            }
+        }
+        guard counts.moved > 0 else { return counts }
+        refreshFolderTree(for: tree)
+        await recordOrganizedMoves(paths, done: done, total: total)
+        return counts
+    }
+
+    /// Folders inside the open folder. Yes reads at most one page when the open folder has no photos of its own.
+    /// Continue reads every nested folder. An idle folder does not stop the folders that follow it.
+    /// A dated event folder is moved whole and is not entered.
+    private func organizeChildFolders(
+        repeating: Bool,
+        folderCount: inout Int,
+        reviewed: inout Int,
+        dated: inout Int,
+        duplicates: inout Int,
+        stayed: inout Int,
+        confirmed: inout Int,
+        shared: inout Int,
+        confidenceMissed: inout Bool,
+        acceptConfirm: inout Bool,
+        yearFolders: inout [Int: FolderOrganize.YearFolders],
+        pages: inout Int,
+        seen: inout Set<String>,
+        needsReload: inout Bool,
+        stopped: inout Bool,
+        eventMoved: inout Int,
+        eventBlocked: inout Int,
+        eventStayed: inout Int,
+        eventFailed: inout Int
+    ) async {
+        let root = libraryRoot
+        let folder = displayFolder
+        let limit = repeating ? nil : FolderPage.limit
+        showOrganize(status: "Reading event folders", done: seen.count, total: folderCount)
+        let events = await Task.detached(priority: .userInitiated) {
+            FolderMediaScan.eventFolders(libraryRoot: root, folder: folder, limit: limit)
+        }.value
+        let movedEvents = await moveEventFolders(events, done: seen.count, total: folderCount)
+        eventMoved += movedEvents.moved
+        eventBlocked += movedEvents.blocked
+        eventStayed += movedEvents.stayed
+        eventFailed += movedEvents.failed
+        if movedEvents.stopped {
+            stopped = true
+            return
+        }
+        showOrganize(status: "Reading the folders inside this folder", done: seen.count, total: folderCount)
+        let lists = await Task.detached(priority: .userInitiated) {
+            FolderMediaScan.nested(libraryRoot: root, folder: folder, fileLimit: limit)
+        }.value
+        if !repeating {
+            var batch: [LibraryAsset] = []
+            for list in lists {
+                batch.append(contentsOf: list.stills)
+                batch.append(contentsOf: list.videos)
+            }
+            guard !batch.isEmpty else { return }
+            folderCount += batch.count
+            pages += 1
+            let step = await organizeOnePage(
+                batch,
+                folderCount: folderCount,
+                seen: &seen,
+                acceptConfirm: &acceptConfirm,
+                yearFolders: &yearFolders
+            )
+            addOrganize(step, reviewed: &reviewed, dated: &dated, duplicates: &duplicates, stayed: &stayed, confirmed: &confirmed, shared: &shared, confidenceMissed: &confidenceMissed, stopped: &stopped)
+            if step.reviewed + step.dated + step.duplicates > 0 {
+                await recordOrganizedMoves(step.catalogPaths, done: seen.count, total: folderCount)
+                needsReload = false
+            } else {
+                needsReload = needsReload || step.confirmed > 0
+            }
+            return
+        }
+        for list in lists {
+            if stopped || organizeStop {
+                stopped = true
+                break
+            }
+            folderCount += list.stills.count + list.videos.count
+            for page in Self.mediaPages(stills: list.stills, videos: list.videos) {
+                if organizeStop {
+                    stopped = true
+                    break
+                }
+                pages += 1
+                let step = await organizeOnePage(
+                    page,
+                    folderCount: folderCount,
+                    seen: &seen,
+                    acceptConfirm: &acceptConfirm,
+                    yearFolders: &yearFolders
+                )
+                addOrganize(step, reviewed: &reviewed, dated: &dated, duplicates: &duplicates, stayed: &stayed, confirmed: &confirmed, shared: &shared, confidenceMissed: &confidenceMissed, stopped: &stopped)
+                if step.reviewed + step.dated + step.duplicates > 0 {
+                    await recordOrganizedMoves(step.catalogPaths, done: seen.count, total: folderCount)
+                    needsReload = false
+                } else {
+                    needsReload = needsReload || step.confirmed > 0
+                }
+                if stopped { break }
+            }
+        }
+    }
+
+    private func addOrganize(
+        _ step: OrganizePageStep,
+        reviewed: inout Int,
+        dated: inout Int,
+        duplicates: inout Int,
+        stayed: inout Int,
+        confirmed: inout Int,
+        shared: inout Int,
+        confidenceMissed: inout Bool,
+        stopped: inout Bool
+    ) {
+        reviewed += step.reviewed
+        dated += step.dated
+        duplicates += step.duplicates
+        stayed += step.stayed
+        confirmed += step.confirmed
+        shared += step.shared
+        if step.confidenceMissed { confidenceMissed = true }
+        if step.stopped { stopped = true }
+    }
+
+    /// Stills stay in pages of 200. Videos travel with the first of those pages.
+    private static func mediaPages(stills: [LibraryAsset], videos: [LibraryAsset]) -> [[LibraryAsset]] {
+        var pages = folderPages(stills, limit: FolderPage.limit)
+        if pages.isEmpty {
+            return videos.isEmpty ? [] : [videos]
+        }
+        pages[0].append(contentsOf: videos)
+        return pages
+    }
+
     /// One page. A still already in its chosen day folder is left there.
     /// A dated video goes to `YYYY-MM-DD Video`. A video with no date stays where it is.
     /// Confidence 0.00 becomes 1.00 when DateTimeOriginal, DateTimeDigitized, or DateTime matches the plain day folder.
@@ -2583,7 +2836,7 @@ final class LibraryBrowser {
             markOrganized(asset.uid, status: "Reading the date", seen: &seen, folderCount: folderCount)
             let scan = await Task.detached(priority: .userInitiated) { () -> (day: FolderOrganize.Day?, matches: Bool) in
                 let lines = video ? MovieHeaderFacts.read(source).lines : ReviewHeaderFacts.read(source).lines
-                let day = FolderOrganize.day(catalog: catalog, headerLines: lines)
+                let day = FolderOrganize.day(catalog: catalog, headerLines: lines, fileURL: video ? nil : source)
                 let matches = !video && (day.map { FolderOrganize.headerMatches(day: $0, headerLines: lines) } ?? false)
                 return (day, matches)
             }.value
@@ -2784,7 +3037,7 @@ final class LibraryBrowser {
         let outcome = await Task.detached(priority: .userInitiated) {
             EmptyFolderClean.removeEmpty(libraryRoot: root, folder: folder)
         }.value
-        let line = outcome.missing ? "That folder could not be opened." : EmptyFolderClean.summary(removed: outcome.removed.count, failed: outcome.failed, files: outcome.removedFiles)
+        let line = outcome.missing ? "That folder could not be opened." : EmptyFolderClean.summary(removed: outcome.removed.count, failed: outcome.failed, files: outcome.removedFiles, plain: outcome.removedPlain)
         notice = line
         guard !outcome.removed.isEmpty else { return }
         refreshFolderTree(for: outcome.removed)

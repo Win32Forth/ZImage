@@ -50,6 +50,8 @@ enum FolderArrow {
 struct FolderMediaList: Sendable, Equatable {
     var stills: [LibraryAsset]
     var videos: [LibraryAsset]
+    /// Child folders Organize may enter. `_Duplicates` and `_Removed` are omitted.
+    var subfolders: [String]
 }
 
 enum FolderMediaScan {
@@ -64,19 +66,26 @@ enum FolderMediaScan {
         let query = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         var stills: [LibraryAsset] = []
         var videos: [LibraryAsset] = []
+        var subfolders: [String] = []
         for fileName in names {
             if fileName.hasPrefix(".") || fileName == "." || fileName == ".." { continue }
-            let ext = (fileName as NSString).pathExtension.lowercased()
-            let video = LibraryItemMenu.videoExtensions.contains(ext)
             let url = directory.appending(path: fileName)
-            let still = !video && FolderListing.isStill(url)
-            guard video || still else { continue }
-            if let query, !query.isEmpty, !FolderNameFilter.matches(fileName, query: query) { continue }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
             guard resolved.path.hasPrefix(rootPrefix) else { continue }
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isDirectory == true || values?.isSymbolicLink == true { continue }
+            if values?.isSymbolicLink == true { continue }
             let rel = relative + "/" + fileName
+            if values?.isDirectory == true {
+                if FolderOrganize.allows(rel) {
+                    subfolders.append(rel)
+                }
+                continue
+            }
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            let video = LibraryItemMenu.videoExtensions.contains(ext)
+            let still = !video && FolderListing.isStill(url)
+            guard video || still else { continue }
+            if let query, !query.isEmpty, !FolderNameFilter.matches(fileName, query: query) { continue }
             if video {
                 videos.append(LibraryAsset(
                     uid: "folder-video:" + rel,
@@ -96,7 +105,79 @@ enum FolderMediaScan {
         }
         stills.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
         videos.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
-        return FolderMediaList(stills: stills, videos: videos)
+        subfolders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+        return FolderMediaList(stills: stills, videos: videos, subfolders: subfolders)
+    }
+
+    /// Photos and videos in folders under `folder`. Files sitting directly in `folder` are not included.
+    /// `_Duplicates` and `_Removed` are not entered. A dated event folder is not entered.
+    /// A symbolic link is not followed.
+    /// `fileLimit` stops the walk once that many photos and videos have been collected.
+    nonisolated static func nested(libraryRoot: URL, folder: String, fileLimit: Int?) -> [FolderMediaList] {
+        guard DisplayFolder.canonical(folder) != nil else { return [] }
+        if FolderOrganize.eventFolder(named: (folder as NSString).lastPathComponent) != nil { return [] }
+        var pending = [folder]
+        var seen: Set<String> = []
+        var result: [FolderMediaList] = []
+        var collected = 0
+        while !pending.isEmpty {
+            let current = pending.removeLast()
+            guard seen.insert(current).inserted else { continue }
+            guard let listed = list(libraryRoot: libraryRoot, folder: current, name: nil) else { continue }
+            if current != folder {
+                var stills = listed.stills
+                var videos = listed.videos
+                if let fileLimit {
+                    let room = fileLimit - collected
+                    if room <= 0 { break }
+                    if stills.count > room {
+                        stills = Array(stills.prefix(room))
+                        videos = []
+                    } else if stills.count + videos.count > room {
+                        videos = Array(videos.prefix(room - stills.count))
+                    }
+                }
+                let count = stills.count + videos.count
+                if count > 0 {
+                    result.append(FolderMediaList(stills: stills, videos: videos, subfolders: []))
+                    collected += count
+                }
+                if let fileLimit, collected >= fileLimit { break }
+            }
+            pending.append(contentsOf: listed.subfolders.reversed().filter { !isEventFolder($0) })
+        }
+        return result
+    }
+
+    /// Dated event folders under `folder`, in the order a depth-first walk meets them.
+    /// The folder itself is not included. An event folder is not entered, so a folder inside it stays there.
+    /// `limit` stops the walk once that many event folders have been listed.
+    nonisolated static func eventFolders(libraryRoot: URL, folder: String, limit: Int?) -> [String] {
+        guard DisplayFolder.canonical(folder) != nil else { return [] }
+        if isEventFolder(folder) { return [] }
+        var pending = [folder]
+        var seen: Set<String> = []
+        var result: [String] = []
+        while !pending.isEmpty {
+            let current = pending.removeLast()
+            guard seen.insert(current).inserted else { continue }
+            guard let listed = list(libraryRoot: libraryRoot, folder: current, name: nil) else { continue }
+            var descend: [String] = []
+            for child in listed.subfolders {
+                if isEventFolder(child) {
+                    result.append(child)
+                    if let limit, result.count >= limit { return result }
+                } else {
+                    descend.append(child)
+                }
+            }
+            pending.append(contentsOf: descend.reversed())
+        }
+        return result
+    }
+
+    private nonisolated static func isEventFolder(_ relative: String) -> Bool {
+        FolderOrganize.eventFolder(named: (relative as NSString).lastPathComponent) != nil
     }
 }
 

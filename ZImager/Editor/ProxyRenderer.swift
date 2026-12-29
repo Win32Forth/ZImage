@@ -69,6 +69,10 @@ nonisolated enum ProxyRenderer {
            !types.contains(psd) {
             types.append(psd)
         }
+        if let pict = UTType("com.apple.pict") ?? UTType(filenameExtension: "pict"),
+           !types.contains(pict) {
+            types.append(pict)
+        }
         for ext in rawExtensions.sorted() {
             if let type = UTType(filenameExtension: ext), !types.contains(type) {
                 types.append(type)

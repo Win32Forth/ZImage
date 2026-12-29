@@ -143,6 +143,7 @@ final class MoveDuringRescanTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let parked = inbox.appendingPathComponent("a.jpg")
         try Data("a".utf8).write(to: parked)
+        try FileDateStamp.set(parked, year: 1999, month: 3, day: 2)
         let gate = MoveRescanGate()
         let script = MoveRescanScript(gate: gate)
         defer { gate.release() }
@@ -161,10 +162,10 @@ final class MoveDuringRescanTests: XCTestCase {
         await fulfillment(of: [parkedScan], timeout: 5)
         XCTAssertTrue(browser.rescanBusy)
         await browser.organizeDisplayFolder(repeating: false)
-        let review = root.appendingPathComponent("Photos/_Review/a.jpg")
-        XCTAssertEqual(try Data(contentsOf: review), Data("a".utf8))
+        let dated = root.appendingPathComponent("Photos/1999/1999-03-02/a.jpg")
+        XCTAssertEqual(try Data(contentsOf: dated), Data("a".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: parked.path))
-        let organized = "Organized the first page, 1 photo. 1 went to Photos/_Review."
+        let organized = "Organized the first page, 1 photo. 1 went to a date folder."
         XCTAssertEqual(browser.notice, organized)
         XCTAssertFalse(browser.organizeBusy)
         gate.release()
@@ -188,7 +189,9 @@ final class OrganizeContinuesTests: XCTestCase {
         let count = FolderPage.limit + 1
         for number in 0..<count {
             let name = String(format: "photo-%03d.jpg", number)
-            try Data("a".utf8).write(to: inbox.appendingPathComponent(name))
+            let photo = inbox.appendingPathComponent(name)
+            try Data("a".utf8).write(to: photo)
+            try FileDateStamp.set(photo, year: 1999, month: 3, day: 2)
         }
         let gate = MoveRescanGate()
         let script = OrganizeCatalogScript(gate: gate)
@@ -209,16 +212,78 @@ final class OrganizeContinuesTests: XCTestCase {
             finished.fulfill()
         }
         await fulfillment(of: [finished], timeout: 8)
-        let review = root.appendingPathComponent("Photos/_Review", isDirectory: true)
-        let moved = try FileManager.default.contentsOfDirectory(atPath: review.path)
+        let day = root.appendingPathComponent("Photos/1999/1999-03-02", isDirectory: true)
+        let moved = try FileManager.default.contentsOfDirectory(atPath: day.path)
         XCTAssertEqual(moved.count, count)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
-        XCTAssertEqual(browser.notice, "Organized 2 pages, \(count) photos. \(count) went to Photos/_Review.")
+        XCTAssertEqual(browser.notice, "Organized 2 pages, \(count) photos. \(count) went to date folders.")
         XCTAssertEqual(script.fullRescans, 0)
         XCTAssertFalse(browser.organizeBusy)
         let queued = LibraryActivity.load(root: root).flatMap(\.paths)
         XCTAssertTrue(queued.contains("Photos/Inbox/photo-000.jpg") || script.pageBodies.contains { $0.contains("photo-000") })
-        XCTAssertTrue(queued.contains { $0.hasPrefix("Photos/_Review/") } || script.pageBodies.contains { $0.contains("Photos/_Review") || $0.contains("Photos\\/_Review") })
+        XCTAssertTrue(queued.contains { $0.hasPrefix("Photos/1999/1999-03-02/") } || script.pageBodies.contains { $0.contains("Photos/1999/1999-03-02") || $0.contains("Photos\\/1999\\/1999-03-02") })
+    }
+
+    func testUndatedPictGoesToReview() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-pict-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pict = inbox.appendingPathComponent("old.pict")
+        try Data("pict".utf8).write(to: pict)
+        try FileDateStamp.set(pict, year: 1999, month: 3, day: 2)
+        let undated = inbox.appendingPathComponent("ancient.pict")
+        try Data("old".utf8).write(to: undated)
+        try FileDateStamp.set(undated, year: 1700, month: 1, day: 1)
+        let gate = MoveRescanGate()
+        let script = OrganizeCatalogScript(gate: gate)
+        defer { gate.release() }
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/Inbox"
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.rows.map { $0.ext ?? "" }.sorted(), ["pict", "pict"])
+        await browser.organizeDisplayFolder(repeating: false)
+        let moved = root.appendingPathComponent("Photos/1999/1999-03-02/old.pict")
+        XCTAssertEqual(try Data(contentsOf: moved), Data("pict".utf8))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/_Review/ancient.pict")), Data("old".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pict.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: undated.path))
+        XCTAssertEqual(browser.notice, "Organized the first page, 2 photos. 1 went to Photos/_Review. 1 went to a date folder.")
+    }
+
+    func testReviewFolderUsesTheFileDate() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-review-\(UUID().uuidString)", isDirectory: true)
+        let review = root.appendingPathComponent("Photos/_Review", isDirectory: true)
+        try FileManager.default.createDirectory(at: review, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pict = review.appendingPathComponent("old.pict")
+        try Data("pict".utf8).write(to: pict)
+        try FileDateStamp.set(pict, year: 1999, month: 3, day: 14)
+        let gate = MoveRescanGate()
+        let script = OrganizeCatalogScript(gate: gate)
+        defer { gate.release() }
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/_Review"
+        await browser.reload(media: "photo")
+        await browser.organizeDisplayFolder(repeating: false)
+        let moved = root.appendingPathComponent("Photos/1999/1999-03-14/old.pict")
+        XCTAssertEqual(try Data(contentsOf: moved), Data("pict".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pict.path))
+        XCTAssertEqual(browser.notice, "Organized the first page, 1 photo. 1 went to a date folder.")
     }
 
     func testDatedVideoGoesToTheVideoFolderAndAnUndatedVideoStays() async throws {
@@ -227,7 +292,9 @@ final class OrganizeContinuesTests: XCTestCase {
         let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        try Data("a".utf8).write(to: inbox.appendingPathComponent("a.jpg"))
+        let still = inbox.appendingPathComponent("a.jpg")
+        try Data("a".utf8).write(to: still)
+        try FileDateStamp.set(still, year: 1999, month: 3, day: 2)
         try datedMovie().write(to: inbox.appendingPathComponent("clip.mov"))
         try Data("b".utf8).write(to: inbox.appendingPathComponent("nodate.mov"))
         let gate = MoveRescanGate()
@@ -248,9 +315,209 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: inbox.appendingPathComponent("nodate.mov")), Data("b".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("clip.mov").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("a.jpg").path))
-        let review = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Photos/_Review").path)
-        XCTAssertEqual(review, ["a.jpg"])
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/1999/1999-03-02/a.jpg")), Data("a".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/_Review").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/2010/2010-07-17/clip.mov").path))
+    }
+
+    func testContinueOrganizesPhotosInsideSubfolders() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-nested-\(UUID().uuidString)", isDirectory: true)
+        let originals = root.appendingPathComponent("Photos/Photos Library Dad/originals", isDirectory: true)
+        let bucket = originals.appendingPathComponent("0", isDirectory: true)
+        let nested = bucket.appendingPathComponent("nested", isDirectory: true)
+        let other = originals.appendingPathComponent("A", isDirectory: true)
+        let removed = originals.appendingPathComponent("_Removed", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: removed, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = bucket.appendingPathComponent("a.jpg")
+        let deeper = nested.appendingPathComponent("c.jpg")
+        let second = other.appendingPathComponent("b.jpg")
+        let kept = removed.appendingPathComponent("d.jpg")
+        for url in [first, deeper, second, kept] {
+            try Data(url.lastPathComponent.utf8).write(to: url)
+            try FileDateStamp.set(url, year: 1999, month: 3, day: 2)
+        }
+        let made = try makeOrganizeBrowser(root: root)
+        defer { made.gate.release() }
+        let browser = made.browser
+        browser.displayFolder = "Photos/Photos Library Dad/originals"
+        await browser.reload(media: "photo")
+        XCTAssertTrue(browser.rows.isEmpty)
+        XCTAssertTrue(browser.canOrganizeFirstPage())
+        await browser.organizeDisplayFolder(repeating: true)
+        let day = root.appendingPathComponent("Photos/1999/1999-03-02", isDirectory: true)
+        XCTAssertEqual(try Data(contentsOf: day.appendingPathComponent("a.jpg")), Data("a.jpg".utf8))
+        XCTAssertEqual(try Data(contentsOf: day.appendingPathComponent("b.jpg")), Data("b.jpg".utf8))
+        XCTAssertEqual(try Data(contentsOf: day.appendingPathComponent("c.jpg")), Data("c.jpg".utf8))
+        XCTAssertEqual(try Data(contentsOf: kept), Data("d.jpg".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deeper.path))
+        XCTAssertEqual(browser.notice, "Organized 3 pages, 3 photos. 3 went to date folders.")
+    }
+
+    func testYesOnAFolderOfFoldersReadsTheFirstPageOnly() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-nested-yes-\(UUID().uuidString)", isDirectory: true)
+        let bucket = root.appendingPathComponent("Photos/originals/0", isDirectory: true)
+        let other = root.appendingPathComponent("Photos/originals/A", isDirectory: true)
+        try FileManager.default.createDirectory(at: bucket, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let count = FolderPage.limit + 1
+        for number in 0..<count {
+            let photo = bucket.appendingPathComponent(String(format: "photo-%03d.jpg", number))
+            try Data("a".utf8).write(to: photo)
+            try FileDateStamp.set(photo, year: 1999, month: 3, day: 2)
+        }
+        let extra = other.appendingPathComponent("extra.jpg")
+        try Data("b".utf8).write(to: extra)
+        try FileDateStamp.set(extra, year: 1999, month: 3, day: 2)
+        let made = try makeOrganizeBrowser(root: root)
+        defer { made.gate.release() }
+        let browser = made.browser
+        browser.displayFolder = "Photos/originals"
+        await browser.reload(media: "photo")
+        await browser.organizeDisplayFolder(repeating: false)
+        let day = root.appendingPathComponent("Photos/1999/1999-03-02", isDirectory: true)
+        let moved = try FileManager.default.contentsOfDirectory(atPath: day.path)
+        XCTAssertEqual(moved.count, FolderPage.limit)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bucket.appendingPathComponent("photo-200.jpg").path))
+        XCTAssertEqual(try Data(contentsOf: extra), Data("b".utf8))
+        XCTAssertEqual(browser.notice, "Organized the first page, \(FolderPage.limit) photos. \(FolderPage.limit) went to date folders.")
+    }
+
+    func testYesLeavesASubfolderWhenTheOpenFolderHasPhotos() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-organize-nested-own-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Inbox", isDirectory: true)
+        let sub = inbox.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let own = inbox.appendingPathComponent("a.jpg")
+        let child = sub.appendingPathComponent("b.jpg")
+        try Data("a".utf8).write(to: own)
+        try Data("b".utf8).write(to: child)
+        try FileDateStamp.set(own, year: 1999, month: 3, day: 2)
+        try FileDateStamp.set(child, year: 1999, month: 3, day: 2)
+        let made = try makeOrganizeBrowser(root: root)
+        defer { made.gate.release() }
+        let browser = made.browser
+        browser.displayFolder = "Photos/Inbox"
+        await browser.reload(media: "photo")
+        await browser.organizeDisplayFolder(repeating: false)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/1999/1999-03-02/a.jpg")), Data("a".utf8))
+        XCTAssertEqual(try Data(contentsOf: child), Data("b".utf8))
+        XCTAssertEqual(browser.notice, "Organized the first page, 1 photo. 1 went to a date folder.")
+    }
+
+    func testContinueMovesEventFoldersWithoutChangingWhatIsInside() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-event-org-\(UUID().uuidString)", isDirectory: true)
+        let inbox = root.appendingPathComponent("Photos/Photos 2023", isDirectory: true)
+        let chili = inbox.appendingPathComponent("20231118_100_PANA Chili Cookoff/inner", isDirectory: true)
+        let blessing = inbox.appendingPathComponent("2023-01-01 CTHD Bike Blessing/keep", isDirectory: true)
+        let bucket = inbox.appendingPathComponent("0", isDirectory: true)
+        let yearOnly = inbox.appendingPathComponent("2013", isDirectory: true)
+        let removed = inbox.appendingPathComponent("_Removed", isDirectory: true)
+        let parked = root.appendingPathComponent("Photos/2023/2023-12-14 NightShot", isDirectory: true)
+        let blocked = inbox.appendingPathComponent("20231214_NightShot/nested", isDirectory: true)
+        for folder in [chili, blessing, bucket, yearOnly, removed, parked, blocked] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shot = chili.appendingPathComponent("shot.jpg")
+        let note = blessing.appendingPathComponent("note.txt")
+        let loose = bucket.appendingPathComponent("loose.jpg")
+        let readme = yearOnly.appendingPathComponent("readme.txt")
+        let shelved = removed.appendingPathComponent("x.jpg")
+        let stay = blocked.appendingPathComponent("stay.jpg")
+        let already = parked.appendingPathComponent("keep.jpg")
+        try Data("shot".utf8).write(to: shot)
+        try Data("note".utf8).write(to: note)
+        try Data("loose".utf8).write(to: loose)
+        try Data("readme".utf8).write(to: readme)
+        try Data("shelved".utf8).write(to: shelved)
+        try Data("stay".utf8).write(to: stay)
+        try Data("keep".utf8).write(to: already)
+        try FileDateStamp.set(shot, year: 1999, month: 3, day: 2)
+        try FileDateStamp.set(loose, year: 1999, month: 3, day: 2)
+        let made = try makeOrganizeBrowser(root: root)
+        defer { made.gate.release() }
+        let browser = made.browser
+        browser.displayFolder = "Photos/Photos 2023"
+        await browser.reload(media: "photo")
+        XCTAssertTrue(browser.rows.isEmpty)
+        XCTAssertTrue(browser.canOrganizeFirstPage())
+        await browser.organizeDisplayFolder(repeating: true)
+        let movedShot = root.appendingPathComponent("Photos/2023/2023-11-18 Chili Cookoff/inner/shot.jpg")
+        let movedNote = root.appendingPathComponent("Photos/2023/2023-01-01 CTHD Bike Blessing/keep/note.txt")
+        XCTAssertEqual(try Data(contentsOf: movedShot), Data("shot".utf8))
+        XCTAssertEqual(try Data(contentsOf: movedNote), Data("note".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shot.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertEqual(try Data(contentsOf: stay), Data("stay".utf8))
+        XCTAssertEqual(try Data(contentsOf: already), Data("keep".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parked.appendingPathComponent("stay.jpg").path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/1999/1999-03-02/loose.jpg")), Data("loose".utf8))
+        XCTAssertEqual(try Data(contentsOf: readme), Data("readme".utf8))
+        XCTAssertEqual(try Data(contentsOf: shelved), Data("shelved".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/1999/1999-03-02/shot.jpg").path))
+        XCTAssertEqual(browser.displayFolder, "Photos/Photos 2023")
+        XCTAssertEqual(
+            browser.notice,
+            "Organized the first page, 1 photo. 1 went to a date folder. Moved 2 event folders into their year folders. 1 event folder was left because that name is already in the year folder."
+        )
+    }
+
+    func testOrganizeOnAnEventFolderLeavesTheFilesInsideIt() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-event-self-\(UUID().uuidString)", isDirectory: true)
+        let event = root.appendingPathComponent("Photos/Photos 2023/20231118_100_PANA Chili Cookoff", isDirectory: true)
+        let inner = event.appendingPathComponent("inner", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let top = event.appendingPathComponent("top.jpg")
+        let shot = inner.appendingPathComponent("shot.jpg")
+        try Data("top".utf8).write(to: top)
+        try Data("shot".utf8).write(to: shot)
+        try FileDateStamp.set(top, year: 1999, month: 3, day: 2)
+        try FileDateStamp.set(shot, year: 1999, month: 3, day: 2)
+        let made = try makeOrganizeBrowser(root: root)
+        defer { made.gate.release() }
+        let browser = made.browser
+        browser.displayFolder = "Photos/Photos 2023/20231118_100_PANA Chili Cookoff"
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.rows.count, 1)
+        await browser.organizeDisplayFolder(repeating: false)
+        let movedTop = root.appendingPathComponent("Photos/2023/2023-11-18 Chili Cookoff/top.jpg")
+        let moved = root.appendingPathComponent("Photos/2023/2023-11-18 Chili Cookoff/inner/shot.jpg")
+        XCTAssertEqual(try Data(contentsOf: movedTop), Data("top".utf8))
+        XCTAssertEqual(try Data(contentsOf: moved), Data("shot".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/1999/1999-03-02/top.jpg").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/1999/1999-03-02/shot.jpg").path))
+        XCTAssertEqual(browser.displayFolder, "Photos/2023/2023-11-18 Chili Cookoff")
+        XCTAssertEqual(browser.notice, "Moved 1 event folder into its year folder.")
+        await browser.organizeDisplayFolder(repeating: true)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("shot".utf8))
+        XCTAssertEqual(browser.notice, "The event folder is already in its year folder.")
+        XCTAssertEqual(browser.displayFolder, "Photos/2023/2023-11-18 Chili Cookoff")
+    }
+
+    private func makeOrganizeBrowser(root: URL) throws -> (browser: LibraryBrowser, gate: MoveRescanGate) {
+        let gate = MoveRescanGate()
+        let script = OrganizeCatalogScript(gate: gate)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await script.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        return (browser, gate)
     }
 
     /// Seconds from 1904-01-01 UTC to 2010-07-17 14:21:17 UTC.

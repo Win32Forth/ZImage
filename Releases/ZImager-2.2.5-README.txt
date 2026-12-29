@@ -1,0 +1,45 @@
+ZImager 2.2.5
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.5 changes
+------------------
+The helper this app installs stays 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper.
+
+A .pict file is a still photograph. Organize moves it. The editor
+opens it. Drop accepts it.
+
+A still with no capture date uses the file date. The Date panel shows
+that file date. A video with no date stays where it is. Clean removes
+a file that has no extension only when that file is not a photograph
+or a video.
+
+Yes organizes the open folder. When that folder has no photographs of
+its own, Yes also reads the first 200 photographs in the folders
+inside it. Continue reads every page here and in the folders inside
+those folders. Photos/_Duplicates and Photos/_Removed are left alone.
+
+A dated event folder moves into Photos/YYYY as one folder. Its name
+becomes YYYY-MM-DD and the event name. An underscore after the date
+becomes a space, and a camera token such as 100_PANA is removed.
+Files and folders inside that event folder stay as they are. A name
+already used in the year folder is left where it is.
+
+A folder named exactly YYYY-MM-DD is not moved as one folder.
+Organize files each photograph into the plain day folder. A file
+that is already there with the same name gains -2, and a preview is
+saved in Photos/_Duplicates.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.
