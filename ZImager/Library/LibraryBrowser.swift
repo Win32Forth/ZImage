@@ -824,6 +824,11 @@ enum MergePairLookup {
     case refused(String)
 }
 
+enum HDRLookup {
+    case ready(files: [URL], directory: URL, folder: String)
+    case refused(String)
+}
+
 /// One page of the catalog grid. Cells scale the stored preview JPEG.
 @MainActor
 @Observable
@@ -4525,15 +4530,57 @@ final class LibraryBrowser {
     }
 
     /// Holds the other folder actions while the TIFF is written.
-    func claimMergeWrite() -> Bool {
+    func claimMergeWrite(notice line: String = "Merging the two photos.") -> Bool {
         guard !isMirror else { return false }
         guard !mergeBusy, !moveBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
             notice = "An export is already running."
             return false
         }
         mergeBusy = true
-        notice = "Merging the two photos."
+        notice = line
         return true
+    }
+
+    /// The selected stills when they can be stacked. Counts other than 2, 3, 5, and 7 are refused.
+    func hdrSelection() -> HDRLookup {
+        guard !isMirror else { return .refused("Merge is not available on the mirror.") }
+        guard !mergeBusy, !moveBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
+            return .refused("An export is already running.")
+        }
+        let assets = mergeTargets()
+        if let reason = HDRMerge.refusal(count: assets.count) {
+            return .refused(reason)
+        }
+        var files: [URL] = []
+        var folder: String?
+        for asset in assets {
+            guard let relative = asset.relPath, let url = fileURL(for: asset) else {
+                return .refused("The photos could not be read.")
+            }
+            let parent = (relative as NSString).deletingLastPathComponent
+            if let folder, folder != parent {
+                return .refused("Select photos in the same folder.")
+            }
+            folder = parent
+            files.append(url)
+        }
+        let paths = Set(files.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        guard paths.count == files.count, let first = files.first else {
+            return .refused("Select different photos.")
+        }
+        let name = folder.flatMap { $0.isEmpty ? nil : $0 } ?? displayFolder
+        return .ready(files: files, directory: first.deletingLastPathComponent(), folder: name)
+    }
+
+    /// Writes the HDR TIFF, then records that one new file the way a join does.
+    func mergeHDR(files: [URL], directory: URL, folder: String, deghost: Bool) {
+        guard claimMergeWrite(notice: "Merging the HDR photos.") else { return }
+        Task {
+            let result = await Task.detached {
+                HDRMerge.perform(files: files, directory: directory, deghost: deghost)
+            }.value
+            await self.finishHDRWrite(result, folder: folder)
+        }
     }
 
     /// A new file is already beside its photograph. The catalog records that one file.
@@ -4580,6 +4627,20 @@ final class LibraryBrowser {
             let relative = (folder as NSString).appendingPathComponent(name)
             mirrorCopiedPhoto(relative: relative)
             await rescanMovedFolders([folder], notice: "Merged into \(name).")
+        case .failure(let error):
+            notice = error.message
+        }
+    }
+
+    /// Clears the write and records the new TIFF. The other files in the folder stay unexamined.
+    func finishHDRWrite(_ result: Result<HDRMerge.Report, HDRMergeFailure>, folder: String) async {
+        mergeBusy = false
+        switch result {
+        case .success(let report):
+            notice = report.note
+            let relative = (folder as NSString).appendingPathComponent(report.fileName)
+            mirrorCopiedPhoto(relative: relative)
+            await indexAddedFile(relative, notice: report.note)
         case .failure(let error):
             notice = error.message
         }

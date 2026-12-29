@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Joins the two selected photos. On Disk and on the server it sits under Move selected files.
+/// Joins two photos, or stacks an exposure bracket. On Disk and on the server it sits under Move selected files.
 struct MergePhotosPanel: View {
     var firstName: String?
     var secondName: String?
+    var hdrFiles: [URL]
     var busy: Bool
     var previewing: Bool
     var ready: Bool
@@ -14,13 +15,16 @@ struct MergePhotosPanel: View {
     var retarget: (PhotoMergeAxis) -> Void
     var merge: () -> Void
     var cancel: () -> Void
+    var mergeHDR: (Bool) -> Void
 
     @State private var axis = PhotoMergeAxis.horizontal
+    @State private var movingSubjects = false
+    @State private var orderLine = ""
     @AppStorage(FolderPanelStore.merge) private var collapsed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            InspectorPanelHeader(title: "Merge two photos", collapsed: collapsed) { collapsed.toggle() }
+            InspectorPanelHeader(title: "Merge photos", collapsed: collapsed) { collapsed.toggle() }
             if !collapsed {
                 mergeControls
             }
@@ -29,10 +33,15 @@ struct MergePhotosPanel: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(ChromePalette.panel)
         .accessibilityIdentifier("Merge photos panel")
+        .task(id: hdrKey) { await loadOrder() }
     }
 
     private var mergeControls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text("Join two photos")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(ChromePalette.ink)
+                .accessibilityIdentifier("Join two photos")
             Text(intro)
                 .font(.system(size: 13))
                 .foregroundStyle(ChromePalette.ink)
@@ -86,7 +95,60 @@ struct MergePhotosPanel: View {
                 .accessibilityIdentifier("Preview")
                 .help("Shows the joined photos. Arrow keys move the second photo before it is saved.")
             }
+            Rectangle()
+                .fill(ChromePalette.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+            Text("HDR")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(ChromePalette.ink)
+                .accessibilityIdentifier("HDR")
+            Text("Stacks these photos on the middle exposure and saves a 16-bit TIFF in this folder. The original photos stay.")
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle("Moving subjects", isOn: $movingSubjects)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .disabled(busy || !HDRMerge.allows(hdrFiles.count))
+                .accessibilityIdentifier("HDR moving subjects")
+                .help("Keeps the middle exposure where a subject moved. Leave this off when nothing moved.")
+            Text(hdrStatus)
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("HDR order")
+            Button("Merge HDR") {
+                mergeHDR(movingSubjects)
+            }
+            .disabled(!HDRMerge.allows(hdrFiles.count) || busy)
+            .accessibilityIdentifier("Merge HDR")
+            .help("Saves a 16-bit TIFF in this folder. The original photos stay.")
         }
+    }
+
+    private var hdrKey: String {
+        hdrFiles.map(\.path).joined(separator: "\n")
+    }
+
+    private var hdrStatus: String {
+        if let reason = HDRMerge.refusal(count: hdrFiles.count) { return reason }
+        if orderLine.isEmpty { return "Reading the exposure order." }
+        return orderLine
+    }
+
+    private func loadOrder() async {
+        let files = hdrFiles
+        guard HDRMerge.allows(files.count) else {
+            orderLine = ""
+            return
+        }
+        let line = await Task.detached {
+            HDRMerge.orderLine(urls: files)
+        }.value
+        if Task.isCancelled { return }
+        orderLine = line
     }
 
     private var intro: String {

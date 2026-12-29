@@ -14,6 +14,24 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-29 — ZImager 2.2.6 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.6-macOS.dmg` and GitHub release v2.2.6.
+- Notes: The disk image is `Releases/ZImager-2.2.6-macOS.dmg`, sha256 `5d3346b2ecf9b5fa120ba9a4a292ca1defc7004f85dc511a45390a3155b5d69e`, 31232704 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.6-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `acfc108c-3f04-458a-9611-5f1e3897675d` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `aa760ebc-e1e7-4c92-97cc-1c1f2d2f5520` Accepted. Marketing version 2.2.6 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 29, 2026. Image view has Adjustments and Info beside the photograph. Adjustments is Spectrum, Tone, Curve, Color, Geometry, Touchup, Vignette, and History. Info shows Date, General, Exif, and TIFF for the photograph on screen. A movie uses its container date. Adjustments is the tab when ZImager opens. The tab stays while Folder view and Image view switch, and it is not stored after ZImager quits. Merge photos can join two photos, which still saves an 8-bit TIFF, or merge an HDR from 2, 3, 5, or 7 stills in the same folder. Other counts stay off. Frames run dark to bright by exposure time, then ISO. A frame with no exposure time is placed by median brightness. The middle frame is the base. For two frames the brighter one is the base. A frame that does not line up is left out and named. Moving subjects is off unless checked. The result is a 16-bit TIFF named HDR and the base file name, in the same folder. The original photos stay. On the server, the catalog records that new TIFF only. It does not walk the rest of the folder. `PossibleFeatures.md` is not part of this app. The 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
+
+## 2026-12-29 — HDR merge
+
+- Status: done
+- Scope: Folder view Merge photos panel.
+- Notes: The panel is Merge photos. Join two photos is the existing side-by-side or stacked join and still saves an 8-bit TIFF. HDR, under that, stacks 2, 3, 5, or 7 stills from the same folder. Other counts stay off and say so. Frames run dark to bright by exposure time, then ISO. A frame with no exposure time is placed by median brightness. The middle frame is the base. The others are shifted and rotated onto it from a small copy, then the full photograph is resampled. A frame that does not line up is left out and named. JPEG values are turned back into linear light before the weights, so the dark frame keeps the highlights and the bright frame keeps the shadows. Moving subjects is one on/off control. The result is a 16-bit TIFF in the same folder. The original photos stay. On the server, the catalog records that new TIFF only. It does not walk the rest of the folder. The helper is unchanged.
+
+## 2026-12-29 — Image view Info tab
+
+- Status: done
+- Scope: Image view side column.
+- Notes: Adjustments and Info share the column beside the photograph. Adjustments is Spectrum, Tone, Curve, Color, Geometry, Touchup, Vignette, and History. Info shows Date, General, Exif, and TIFF for the photograph on screen. A movie uses its container date. Adjustments is the tab at the start of a session. The tab the user picks stays while Folder view and Image view switch, including when another photograph is opened. The choice is not stored after ZImager quits. The helper is unchanged.
+
 ## 2026-12-28 — ZImager 2.2.5 disk image
 
 - Status: done

@@ -53,6 +53,8 @@ final class EditorModel {
     var mergePreviewAxis = PhotoMergeAxis.horizontal
     /// True while the two photos are being read, or while Merge is writing the TIFF.
     var mergePreviewBusy = false
+    /// True while HDR is writing its TIFF.
+    var hdrBusy = false
     /// Fit keeps the whole join in view. 100% is one point per pixel.
     var mergePreviewFitted = true
     /// Bumped each time 100% is chosen, so a second click recenters on the seam.
@@ -171,6 +173,11 @@ final class EditorModel {
     private var pendingOpenURL: URL?
     /// The file on the canvas, or the file an open has started.
     var openedFileURL: URL? { pendingOpenURL ?? sourceFileURL }
+    /// The photograph or movie on the canvas. A movie does not use `openedFileURL`.
+    var displayedFileURL: URL? {
+        if showsVideo { return videoSourceURL ?? pendingOpenURL }
+        return openedFileURL
+    }
     /// A newer open ignores a decode that finished late.
     private var openGeneration = 0
     /// True while an arrow key is being handed to a slider or a text field.
@@ -550,7 +557,7 @@ final class EditorModel {
 
     /// Gives one folder file a new name in the folder it is already in.
     func renameFolderEntry(_ entry: FolderEntry, to typed: String) {
-        guard !showsDiskMergePreview, !mergePreviewBusy, !folderRotateBusy, !exportBusy else {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
             folderRotateNote = "An export is already running."
             return
         }
@@ -637,7 +644,7 @@ final class EditorModel {
     /// Gives one folder in the Disk tree a new name in the same place.
     /// A folder inside Photos waits for the catalog, and moves back when the catalog cannot follow.
     func renameBrowseFolder(_ folder: URL, to typed: String) {
-        guard !showsDiskMergePreview, !mergePreviewBusy, !folderRotateBusy, !exportBusy else {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
             folderRotateNote = "An export is already running."
             return
         }
@@ -780,7 +787,7 @@ final class EditorModel {
     /// Moves the selection into the named folder. Unchecked creates it under the opened root.
     /// A path such as `2010/2010-05-31` is created there too. Checked creates it inside the folder on screen.
     func moveSelectedFolderFiles(to typed: String, subfolder: Bool) {
-        guard !showsDiskMergePreview, !mergePreviewBusy, !folderRotateBusy, !exportBusy else {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
             folderRotateNote = "An export is already running."
             return
         }
@@ -1091,7 +1098,7 @@ final class EditorModel {
 
     /// Shows the two Disk photos joined flush. Arrow keys move the second one.
     func beginFolderMergePreview(axis: PhotoMergeAxis) {
-        guard !folderRotateBusy, !exportBusy else {
+        guard !folderRotateBusy, !exportBusy, !hdrBusy else {
             folderRotateNote = "An export is already running."
             return
         }
@@ -1271,6 +1278,47 @@ final class EditorModel {
             case .success(let name):
                 self.cancelMergePreview()
                 self.folderRotateNote = "Merged into \(name)."
+                self.reloadFolderListing()
+            case .failure(let error):
+                self.folderRotateNote = error.message
+            }
+        }
+    }
+
+    /// Stacks the selected stills into a 16-bit TIFF in this folder. The originals stay.
+    func commitFolderHDR(deghost: Bool) {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
+            folderRotateNote = "An export is already running."
+            return
+        }
+        let stills = orderedMergeStills()
+        if let reason = HDRMerge.refusal(count: stills.count) {
+            folderRotateNote = reason
+            return
+        }
+        let folders = Set(stills.map {
+            $0.url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        })
+        guard folders.count == 1, let directory = folders.first else {
+            folderRotateNote = "Select photos in the same folder."
+            return
+        }
+        let paths = Set(stills.map { $0.url.standardizedFileURL.resolvingSymlinksInPath().path })
+        guard paths.count == stills.count else {
+            folderRotateNote = "Select different photos."
+            return
+        }
+        let files = stills.map(\.url)
+        hdrBusy = true
+        folderRotateNote = "Merging the HDR photos."
+        Task {
+            let result = await Task.detached {
+                HDRMerge.perform(files: files, directory: directory, deghost: deghost)
+            }.value
+            self.hdrBusy = false
+            switch result {
+            case .success(let report):
+                self.folderRotateNote = report.note
                 self.reloadFolderListing()
             case .failure(let error):
                 self.folderRotateNote = error.message
@@ -2285,7 +2333,7 @@ final class EditorModel {
             folderRotateNote = "Flatten is still writing this photograph."
             return
         }
-        if exportBusy || folderRotateBusy {
+        if exportBusy || folderRotateBusy || hdrBusy {
             folderRotateNote = "An export is already running."
             return
         }
@@ -6475,6 +6523,8 @@ struct Chrome: View {
     @State private var helperUpdateAvailable = false
     @State private var zai = ZAISession()
     @State private var zaiOpen = false
+    /// Adjustments or Info beside the photograph. Kept for this session across Folder and Image.
+    @State private var imageSide = ImageSide.adjustments
 
     private var diskMode: Bool { sourceMode != "server" }
     private var showsImage: Bool { diskMode ? !model.showsFolderGrid : !serverShowsFolder }
@@ -6541,7 +6591,8 @@ struct Chrome: View {
                                 MergePhotosPanel(
                                     firstName: model.mergeFolderPair()?.first,
                                     secondName: model.mergeFolderPair()?.second,
-                                    busy: model.folderRotateBusy || model.exportBusy || model.mergePreviewBusy,
+                                    hdrFiles: model.orderedMergeStills().map(\.url),
+                                    busy: model.folderRotateBusy || model.exportBusy || model.mergePreviewBusy || model.hdrBusy,
                                     previewing: model.showsDiskMergePreview,
                                     ready: model.mergePreviewImage != nil,
                                     right: model.mergePreviewRight,
@@ -6549,7 +6600,8 @@ struct Chrome: View {
                                     preview: { axis in model.beginFolderMergePreview(axis: axis) },
                                     retarget: { axis in model.retargetMergePreview(axis: axis) },
                                     merge: { model.commitFolderMergePreview() },
-                                    cancel: { model.cancelMergePreview() }
+                                    cancel: { model.cancelMergePreview() },
+                                    mergeHDR: { deghost in model.commitFolderHDR(deghost: deghost) }
                                 )
                                 folderColumnRule
                                 BuildPreviewsPanel(
@@ -6609,6 +6661,7 @@ struct Chrome: View {
                                 MergePhotosPanel(
                                     firstName: browser.mergeFolderPair()?.first,
                                     secondName: browser.mergeFolderPair()?.second,
+                                    hdrFiles: browser.mergeTargets().compactMap { browser.fileURL(for: $0) },
                                     busy: browser.mergeBusy || browser.moveBusy || browser.dateBusy || browser.organizeBusy
                                         || browser.removalBusy || browser.cleanBusy || browser.rescanBusy
                                         || model.mergePreviewBusy,
@@ -6643,7 +6696,15 @@ struct Chrome: View {
                                             await browser.finishMergeWrite(result, folder: folder)
                                         }
                                     },
-                                    cancel: { model.cancelMergePreview() }
+                                    cancel: { model.cancelMergePreview() },
+                                    mergeHDR: { deghost in
+                                        switch browser.hdrSelection() {
+                                        case .refused(let message):
+                                            browser.notice = message
+                                        case .ready(let files, let directory, let folder):
+                                            browser.mergeHDR(files: files, directory: directory, folder: folder, deghost: deghost)
+                                        }
+                                    }
                                 )
                                 folderColumnRule
                                 BuildPreviewsPanel(
@@ -7319,7 +7380,41 @@ struct Chrome: View {
     /// Server Image view of the mirror. Editing panels stay off. Spectrum and History stay.
     private var mirrorImage: Bool { !diskMode && showsImage && browser.isMirror }
 
+    /// Catalog date lines for the photograph on screen. Empty on Disk and when this page has no row.
+    private var openCatalogLines: [String] {
+        guard let path = model.openCatalogPath else { return [] }
+        guard let asset = browser.rows.first(where: { $0.relPath == path }) else { return [] }
+        return ReviewCatalogFacts.lines(for: asset).filter { $0.hasPrefix("Catalog") }
+    }
+
     private var inspector: some View {
+        VStack(spacing: 0) {
+            Picker("Image side", selection: $imageSide) {
+                Text("Adjustments").tag(ImageSide.adjustments)
+                Text("Info").tag(ImageSide.info)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("Image side tabs")
+            inspectorRule
+            if imageSide == .info {
+                ImageInfoPanel(
+                    fileURL: model.displayedFileURL,
+                    video: model.showsVideo,
+                    catalogLines: openCatalogLines
+                )
+            } else {
+                adjustmentColumn
+            }
+        }
+        .frame(width: Self.inspectorColumn)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(ChromePalette.panel)
+    }
+
+    private var adjustmentColumn: some View {
         ScrollView(.vertical) {
             VStack(spacing: 0) {
                 InspectorSpectrum(model: model, collapsed: $spectrumCollapsed, allowsEdits: !mirrorImage)
@@ -7382,8 +7477,7 @@ struct Chrome: View {
             }
             .frame(width: Self.inspectorColumn)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(ChromePalette.panel)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var inspectorRule: some View {

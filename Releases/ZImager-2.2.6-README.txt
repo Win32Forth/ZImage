@@ -1,0 +1,39 @@
+ZImager 2.2.6
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.6 changes
+------------------
+The helper this app installs stays 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper.
+
+Image view has Adjustments and Info beside the photograph.
+Adjustments is Spectrum, Tone, Curve, Color, Geometry, Touchup,
+Vignette, and History. Info shows Date, General, Exif, and TIFF for
+the photograph on screen. A movie uses its container date. Adjustments
+is the tab when ZImager opens. The tab stays while Folder view and
+Image view switch, and it is not stored after ZImager quits.
+
+Merge photos can join two photos, which still saves an 8-bit TIFF, or
+merge an HDR from 2, 3, 5, or 7 stills in the same folder. Other
+counts stay off. Frames run dark to bright by exposure time, then ISO.
+A frame with no exposure time is placed by median brightness. The
+middle frame is the base. For two frames the brighter one is the base.
+A frame that does not line up is left out and named. Moving subjects
+is off unless checked. The result is a 16-bit TIFF named HDR and the
+base file name, in the same folder. The original photos stay. On the
+server, the catalog records that new TIFF only. It does not walk the
+rest of the folder.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.
