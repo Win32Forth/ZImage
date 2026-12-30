@@ -194,7 +194,7 @@ final class FolderBrowserTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let names = [
-            "photo.jpg", "photo.nef", "photo.psd", "photo.pict", "photo.x3f", "photo.gif", "clip.mp4",
+            "photo.jpg", "photo.nef", "photo.psd", "photo.pict", "photo.hdr", "photo.exr", "photo.x3f", "photo.gif", "clip.mp4",
             "notes.txt", "page.pdf", "edit.zimg", "side.xmp",
         ]
         for name in names {
@@ -206,7 +206,7 @@ final class FolderBrowserTests: XCTestCase {
         let entries = try FolderListing.list(folder: root)
         XCTAssertEqual(
             entries.map(\.name),
-            ["child", "clip.mp4", "photo.gif", "photo.jpg", "photo.nef", "photo.pict", "photo.psd", "photo.x3f"]
+            ["child", "clip.mp4", "photo.exr", "photo.gif", "photo.hdr", "photo.jpg", "photo.nef", "photo.pict", "photo.psd", "photo.x3f"]
         )
         XCTAssertTrue(try XCTUnwrap(entries.first { $0.name == "clip.mp4" }).isVideo)
         XCTAssertFalse(try XCTUnwrap(entries.first { $0.name == "photo.nef" }).isVideo)
@@ -216,6 +216,8 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.jpg")))
         XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.psd")))
         XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.PICT")))
+        XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.HDR")))
+        XCTAssertTrue(FolderListing.isStill(root.appendingPathComponent("photo.EXR")))
 
         let files = entries.filter { !$0.isDirectory }
         XCTAssertEqual(
@@ -551,6 +553,48 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertEqual(spaced.lastPathComponent, "Trip Album")
         XCTAssertEqual(try Data(contentsOf: spaced.appendingPathComponent("a.jpg")), Data("a".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: album.path))
+    }
+
+    @MainActor
+    func testSelectFolderClearsTheNameFilterAndOpensThatFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-reveal-\(UUID().uuidString)", isDirectory: true)
+        let album = root.appendingPathComponent("Album", isDirectory: true)
+        let nested = album.appendingPathComponent("Nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = nested.appendingPathComponent("canyon.hdr")
+        try Data("hdr".utf8).write(to: photo)
+        let here = album.appendingPathComponent("here.jpg")
+        try Data("jpg".utf8).write(to: here)
+        let model = EditorModel()
+        model.browseRoot = root
+        model.folderURL = album
+        model.folderEntries = [FolderEntry(url: here, name: here.lastPathComponent, isDirectory: false)]
+        model.folderNameQuery = "here"
+        model.findFolderByName()
+        model.showContainingFolder(of: FolderEntry(url: here, name: here.lastPathComponent, isDirectory: false))
+        XCTAssertEqual(model.folderNameFilter, "")
+        XCTAssertEqual(model.folderNameQuery, "")
+        XCTAssertEqual(model.folderURL.map { FolderEntry.cacheKey(for: $0) }, FolderEntry.cacheKey(for: album))
+        XCTAssertEqual(model.folderEntries.map(\.name), ["here.jpg"])
+        XCTAssertEqual(model.selectedFolderKey, FolderEntry.cacheKey(for: here))
+
+        model.folderNameQuery = "canyon"
+        model.findFolderByName()
+        let away = FolderEntry(url: photo, name: photo.lastPathComponent, isDirectory: false)
+        XCTAssertTrue(FolderReveal.showsMenu(
+            nameFilter: model.folderNameFilter,
+            contentSearch: false,
+            photoFolder: FolderEntry.cacheKey(for: nested),
+            openFolder: FolderEntry.cacheKey(for: album)
+        ))
+        model.showContainingFolder(of: away)
+        XCTAssertEqual(model.folderNameFilter, "")
+        XCTAssertEqual(model.folderURL.map { FolderEntry.cacheKey(for: $0) }, FolderEntry.cacheKey(for: nested))
+        try await waitUntil { model.folderListingReady && model.folderEntries.contains { $0.name == "canyon.hdr" } }
+        XCTAssertEqual(model.selectedFolderKey, FolderEntry.cacheKey(for: photo))
+        XCTAssertNil(model.folderMessage)
     }
 
     @MainActor

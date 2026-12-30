@@ -1,6 +1,6 @@
 # ZImage
 
-ZImager 2.2.6 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
+ZImager 2.2.7 is the app. It is one window. Disk is the editor. Server is the library. The separate ZImage editor and ZImage Library are no longer in this project.
 
 `DESIGN.md` is the plan. `STATUS.md` is the iteration log, newest first.
 
@@ -9,6 +9,10 @@ ZImager 2.2.6 is the app. It is one window. Disk is the editor. Server is the li
 Reorganize, Review, and Duplicates do not work yet. Using them can lose photos. The Events and Reorganize buttons are hidden until those tools are ready. Leave Reorganize, Review, and Duplicates alone. Do not press Start, Pause, Continue, Find duplicates, or Delete all duplicates.
 
 Disk, and Server browsing of a folder, are the parts to use. Rotate, paste, export, print, and the image adjustments save the photo and rebuild its preview.
+
+## What 2.2.7 changes
+
+The app is 2.2.7. The helper it installs stays 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. A Radiance `.hdr` or OpenEXR `.exr` opens in the editor. A dark float file is shifted toward middle gray so the picture is visible. JPEG is unchanged. A photo whose event folder was renamed to the standard date opens from that folder when the catalog still has the old name. The Date panel path and preview, and Select folder, use that same file. A name search is cleared. On the server, a photo search returns to the folder page. Disk uses the file path the same way. Show in Finder selects that file. Move to Folder shows a bar for each file, then a bar while the catalog records the move. The photos leave the grid as soon as they have moved. The open folder is not listed again. When Photos still shows the old folder, the Date panel, Show in Finder, and Select folder use the subfolder the file is actually in. The disk image is `Releases/ZImager-2.2.7-macOS.dmg`, sha256 `b1e967a092b1602cd3750666ae554e53bd659017fdd92e0c9b26595fc47b11a2`, 33601159 bytes.
 
 ## What 2.2.6 changes
 
@@ -164,7 +168,7 @@ The helper source adds folder rename and the confidence update Organize uses. Th
 
 Folder view, on Disk and on Server, can join two still photos into one TIFF. Select exactly two photos in the same folder. The panel is "Merge two photos", under Move selected files. Choose Horizontal or Vertical. The first photo you click is the left side, or the top. The second is the right side, or the bottom. A sideways pair stays sideways. Preview starts the two photos flush, edge to edge, so you line up the seam yourself.
 
-Preview opens over the folder. Arrow keys move the second photo one pixel at a time: left, right, up, and down. Shift-arrow is also one pixel. Click zooms in at the pointer. Option-click zooms out, and it stops when the whole join fits. Hold Space and drag to move the whole picture. The two photos keep the placement you set. Fit shows the whole join. 100% shows one image pixel per point, centered on the seam, and clicking 100% again recenters. Changing Horizontal or Vertical returns to a flush join. Cancel closes the preview and writes nothing.
+Preview opens over the folder. Arrow keys move the second photo one pixel at a time: left, right, up, and down. Shift-arrow is also one pixel. Click zooms in at the pointer. Option-click zooms out, and it stops when the whole join fits. Scroll up zooms in at the pointer. Scroll down zooms out. A notch is the same step as a click. A precise trackpad scroll is that step spread over 60 points. Hold Space and drag to move the whole picture. The two photos keep the placement you set. Fit shows the whole join. 100% shows one image pixel per point, centered on the seam, and clicking 100% again recenters. Changing Horizontal or Vertical returns to a flush join. Cancel closes the preview and writes nothing.
 
 Merge writes an 8-bit TIFF in the same folder and leaves the two originals. The name is the first file's name, a hyphen, and the second file's name, with `.tiff`. If that name is taken, the file is `{name}-2.tiff`, then `-3`, up through `-999`. An overlap is blended. A gap along the join stays black. A slide past the edge fills the clear band from the nearest pixels of the photo.
 
@@ -258,7 +262,7 @@ Clean folder is in the Server three-bar menu. It removes catalog records in the 
 
 ## Install ZImager
 
-The published disk image is `Releases/ZImager-2.2.6-macOS.dmg`, sha256 `5d3346b2ecf9b5fa120ba9a4a292ca1defc7004f85dc511a45390a3155b5d69e`, 31232704 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The image is in the repository. The text in the image is `Releases/ZImager-2.2.6-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple. The 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
+The published disk image is `Releases/ZImager-2.2.7-macOS.dmg`, sha256 `b1e967a092b1602cd3750666ae554e53bd659017fdd92e0c9b26595fc47b11a2`, 33601159 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The image is in the repository. The text in the image is `Releases/ZImager-2.2.7-README.txt`. It is signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8) and notarized by Apple. The 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay in the repository. The 1.9.6 image is removed.
 
 1. Open the disk image.
 2. Drag **ZImager.app** onto the Applications link.
@@ -270,7 +274,7 @@ This copy is signed with a Developer ID and notarized by Apple. A Mac set to all
 
 Skip this if you only use Disk.
 
-Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor. The 1.9.3 app installs that same 1.9.2 helper. The 1.9.4, 1.9.5, 1.9.6, 2.0.0, 2.1.0, 2.1.1, and 2.1.2 apps install it too. The 2.2.0 helper source is 1.9.3. It stores one image-label vector per thumbnail in the catalog. The 2.2.1, 2.2.2, 2.2.3, 2.2.4, 2.2.5, and 2.2.6 apps install that same 1.9.3 helper. The schema version stays 1. The same binary runs on the main server and on the mirror. Photo edits on the mirror stay refused.
+Server mode needs `zimage-helper` running on the NAS. The disk image does not list the helper as its own file. The app contains the binaries that Add Server and Update Helper copy onto the share. The Mac never opens `catalog.db`. The 1.8.0 helper source adds Rescan. The 1.8.4 helper source adds folder rename and the confidence update Organize uses. The 1.8.5 helper source adds `POST /v1/files/rename` and an X3F embedded preview. The 1.8.6 helper source adds `POST /v1/folders/rescan-page`. The 1.9.0 helper source adds `helperVersion` on health, `role: "mirror"`, and `POST /v1/reorg/discard`. The 1.9.1 helper source pauses a folder scan so a page listing can be written first. The 1.9.2 helper source accepts `POST /v1/folders/rename` on the mirror so a renamed main folder keeps catalog ids. It does not develop the Foveon sensor. The 1.9.3 app installs that same 1.9.2 helper. The 1.9.4, 1.9.5, 1.9.6, 2.0.0, 2.1.0, 2.1.1, and 2.1.2 apps install it too. The 2.2.0 helper source is 1.9.3. It stores one image-label vector per thumbnail in the catalog. The 2.2.1, 2.2.2, 2.2.3, 2.2.4, 2.2.5, 2.2.6, and 2.2.7 apps install that same 1.9.3 helper. The schema version stays 1. The same binary runs on the main server and on the mirror. Photo edits on the mirror stay refused.
 
 Each ZImager build runs `Vendor/embed-helper.sh` and puts Linux arm64 and amd64 binaries in the app. Add Server and Update Helper copy those onto the share, with a launcher named `zimage-helper`. The launcher picks the CPU, sets `GOMEMLIMIT=160MiB`, turns copy-on-write off for the catalog directory, and writes `config.yaml` only when that file is missing. The DSM task runs `sh` on that launcher. Checking Enabled does not start the task.
 

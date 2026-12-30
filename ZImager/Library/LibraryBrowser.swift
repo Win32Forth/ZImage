@@ -505,6 +505,27 @@ enum DisplayFolder {
     }
 }
 
+/// Selects the folder that holds the current photo and leaves a name search.
+enum FolderReveal {
+    static let selectFolder = "Select folder"
+
+    /// The catalog folder of a file path such as `Photos/2010/day/photo.jpg`.
+    static func catalogFolder(_ relPath: String?) -> String? {
+        guard let relPath, !relPath.isEmpty else { return nil }
+        let parent = (relPath as NSString).deletingLastPathComponent
+        guard parent != relPath else { return nil }
+        return DisplayFolder.canonical(parent)
+    }
+
+    /// File search and photo search show this command. A photo from another folder does too.
+    static func showsMenu(nameFilter: String, contentSearch: Bool, photoFolder: String?, openFolder: String) -> Bool {
+        guard photoFolder != nil else { return false }
+        if contentSearch { return true }
+        if !nameFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return photoFolder != openFolder
+    }
+}
+
 /// Deletes the files parked in `Photos/_Removed`. The folder itself stays.
 enum RemovedShelf {
     struct Result: Equatable {
@@ -935,6 +956,8 @@ final class LibraryBrowser {
     private(set) var folderTreeParents: [String] = []
     /// The folder walk bar. Nil hides it.
     private(set) var rescanMeter: TouchupMeter?
+    /// Move to Folder. File moves fill the bar. Catalog recording uses the same bar with its own title.
+    private(set) var moveMeter: TouchupMeter?
     private var rescanGeneration = 0
     private(set) var rows: [LibraryAsset] = []
     private(set) var reviewRows: [LibraryAsset] = []
@@ -1097,6 +1120,7 @@ final class LibraryBrowser {
         indexSpace = nil
         mergeBusy = false
         rescanMeter = nil
+        moveMeter = nil
         mirrorMissing = []
         mirrorMarkGeneration += 1
         reorg = nil
@@ -1434,6 +1458,30 @@ final class LibraryBrowser {
         nameFilter = ""
     }
 
+    /// Shows the folder of the file double-click opens. A name search is cleared. Photo-search matches return to that folder's page.
+    /// The catalog path stays as stored. A missing file does not select a folder that is not there.
+    func showContainingFolder(of asset: LibraryAsset) {
+        guard let relative = locatedRelative(for: asset),
+              let folder = FolderReveal.catalogFolder(relative),
+              Self.directory(libraryRoot.appending(path: folder)) else {
+            notice = "Could not read this folder."
+            return
+        }
+        if notice == "Could not read this folder." { notice = nil }
+        let folderChanges = displayFolder != folder
+        let filterWasSet = !nameFilter.isEmpty
+        clearNameFilter()
+        let hadHits = contentHits != nil
+        if hadHits { dismissContentHits() }
+        switchRecall = SwitchRecall(paths: [relative], primary: relative, opening: false)
+        if folderChanges {
+            displayFolder = folder
+        }
+        // A folder or name-filter change reloads the grid, and that reload selects this photo.
+        if folderChanges || filterWasSet { return }
+        Task { await noteSwitchPage(); clearIdleFolderRecall() }
+    }
+
     /// `photo` lists stills and videos in the selected folder. `video` is the movie list alone.
     func reload(media: String? = nil) async {
         let folder = (media == "photo" || media == "video") ? displayFolder : nil
@@ -1564,6 +1612,7 @@ final class LibraryBrowser {
         if name != nil { notice = nil }
         if fresh || dropped { trimSelectionToRows() }
         await noteSwitchPage()
+        clearIdleFolderRecall()
         await loadThumbnails()
     }
 
@@ -1977,6 +2026,42 @@ final class LibraryBrowser {
         }
     }
 
+    /// Takes moved files off the folder grid. The directory is not listed again.
+    private func removeListedPaths(_ paths: [String]) {
+        let gone = Set(paths)
+        guard !gone.isEmpty else { return }
+        func drop(_ asset: LibraryAsset) -> Bool {
+            guard let rel = asset.relPath else { return false }
+            return gone.contains(rel)
+        }
+        var removedStills = 0
+        var keptPages: [[LibraryAsset]] = []
+        var keptCursors: [String?] = []
+        for index in stillPages.indices {
+            let before = stillPages[index].count
+            let page = stillPages[index].filter { !drop($0) }
+            removedStills += before - page.count
+            if page.isEmpty { continue }
+            keptPages.append(page)
+            keptCursors.append(pageCursors.indices.contains(index) ? pageCursors[index] : nil)
+        }
+        stillPages = keptPages
+        pageCursors = keptCursors
+        folderVideos.removeAll(where: drop)
+        if var hits = contentHits {
+            hits.removeAll(where: drop)
+            contentHits = hits
+        }
+        if let total = folderPhotoTotal {
+            folderPhotoTotal = max(0, total - removedStills)
+        }
+        if folderPage >= max(stillPages.count, 1) {
+            folderPage = max(0, stillPages.count - 1)
+        }
+        applyFolderRows()
+        trimSelectionToRows()
+    }
+
     /// Drops an unfinished count so the next open reads the folder again.
     /// A newer load owns the key and is left alone.
     private func abandonFolderList(key: String, token: Int, name: String?) {
@@ -2102,6 +2187,12 @@ final class LibraryBrowser {
         live.opened = true
         switchRecall = live
         openPrimary(asset)
+    }
+
+    /// A folder jump is finished once its photo is selected. An open-on-switch recall stays until that open finishes.
+    private func clearIdleFolderRecall() {
+        guard let recall = switchRecall, !recall.opening, !folderPageCounting else { return }
+        switchRecall = nil
     }
 
     private func assetOnLoadedPages(_ uid: String) -> LibraryAsset? {
@@ -2285,7 +2376,14 @@ final class LibraryBrowser {
         let root = libraryRoot
         for (index, item) in items.enumerated() {
             let place = item.destDir
-            notice = "Moving \(index + 1) of \(total) to \(place)."
+            let stepTitle = "Moving \(index + 1) of \(total)"
+            notice = "\(stepTitle) to \(place)."
+            moveMeter = TouchupMeter(
+                title: stepTitle,
+                done: index,
+                total: total,
+                fraction: Double(index) / Double(total)
+            )
             await Task.yield()
             let step = await Task.detached(priority: .userInitiated) {
                 FolderMove.perform(libraryRoot: root, items: [item])
@@ -2297,26 +2395,52 @@ final class LibraryBrowser {
             for dir in step.directories where !outcome.directories.contains(dir) {
                 outcome.directories.append(dir)
             }
+            moveMeter = TouchupMeter(
+                title: stepTitle,
+                done: index + 1,
+                total: total,
+                fraction: Double(index + 1) / Double(total)
+            )
         }
         outcome.stayed += assets.count - items.count
         moveBusy = false
         if outcome.moved > 0 {
             refreshFolderTree(for: outcome.directories)
+            removeListedPaths(outcome.left)
         }
         let done = FolderMove.finishedNotice(name: name, outcome: outcome)
         guard outcome.moved > 0 else {
+            moveMeter = nil
             notice = done
             return
         }
-        // The file is already in its new folder. Record that path and the path it left.
-        // A folder walk would also read every subfolder of the open folder.
+        // The files are already in the new folder and off this grid.
+        // The catalog records the path that left and the path that arrived. It does not read the folder again.
+        LibraryRelocation.remember(from: outcome.left, to: outcome.placed, root: libraryRoot)
         LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
-        await drainActivities()
+        let pageCount = LibraryActivity.load(root: libraryRoot).count
+        notice = "Recording the move in the catalog."
+        if pageCount > 0 {
+            moveMeter = TouchupMeter(
+                title: "Recording the move in the catalog.",
+                done: 0,
+                total: pageCount,
+                fraction: 0
+            )
+        }
+        await Task.yield()
+        await drainActivities { step, pages in
+            self.notice = "Recording the move in the catalog."
+            self.moveMeter = TouchupMeter(
+                title: "Recording the move in the catalog.",
+                done: step - 1,
+                total: pages,
+                fraction: pages == 0 ? nil : Double(step - 1) / Double(pages)
+            )
+        }
+        moveMeter = nil
         let waiting = LibraryActivity.hasWork(root: libraryRoot)
-        let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
-        resetFolderPages()
-        await reload(media: "photo")
-        notice = line
+        notice = waiting ? done + " The catalog will record this move when the rescan can write it." : done
     }
 
     /// Writes the typed date on every selected file and moves each one into its date folder.
@@ -3418,7 +3542,7 @@ final class LibraryBrowser {
 
     /// Writes queued catalog pages. A running library scan takes each page at its next file.
     /// A second caller leaves the pages for the drain that is already in progress.
-    private func drainActivities(generation: Int? = nil) async {
+    private func drainActivities(generation: Int? = nil, progress: ((Int, Int) -> Void)? = nil) async {
         let token = generation ?? activityGeneration
         activityDrainDepth += 1
         if activityDrainDepth > 1 {
@@ -3426,8 +3550,12 @@ final class LibraryBrowser {
             return
         }
         defer { activityDrainDepth -= 1 }
+        let pages = LibraryActivity.load(root: libraryRoot).count
+        var step = 0
         while token == activityGeneration, !Task.isCancelled {
             guard let page = LibraryActivity.load(root: libraryRoot).first else { return }
+            step += 1
+            progress?(step, pages)
             let call = await client.startFolderPageRescan(prefix: page.prefix, paths: page.paths)
             guard token == activityGeneration, !Task.isCancelled else { return }
             guard case .status(let status) = call, status.applied, status.runState == "completed" else { return }
@@ -4742,7 +4870,7 @@ final class LibraryBrowser {
     /// A still opens in the editor. A video plays in the image view when `openVideo` is set.
     func openPrimary(_ asset: LibraryAsset) {
         if isVideo(asset) {
-            guard let url = fileURL(for: asset) else { return }
+            guard let url = readableFileURL(for: asset) else { return }
             selectedUID = asset.uid
             if let openVideo {
                 openVideo(url)
@@ -4755,7 +4883,7 @@ final class LibraryBrowser {
     }
 
     func openInQuickTime(_ asset: LibraryAsset) {
-        guard isVideo(asset), let url = fileURL(for: asset) else { return }
+        guard isVideo(asset), let url = readableFileURL(for: asset) else { return }
         selectedUID = asset.uid
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: LibraryItemMenu.quickTimeBundleID) else { return }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -4772,9 +4900,36 @@ final class LibraryBrowser {
         return libraryRoot.appending(path: relPath)
     }
 
+    /// The catalog file, the Organize rename of its event folder, or the subfolder a move put it in.
+    /// The catalog path is left as stored.
+    func readableFileURL(for asset: LibraryAsset) -> URL? {
+        guard let relPath = asset.relPath else { return nil }
+        return libraryRoot.appending(path: FolderLocate.resolve(stored: relPath, root: libraryRoot))
+    }
+
+    /// The path double-click opens, when that file is on disk.
+    /// Nil when the catalog path, the renamed event folder, and the moved subfolder do not have it.
+    func locatedRelative(for asset: LibraryAsset) -> String? {
+        guard let relPath = asset.relPath else { return nil }
+        let chosen = FolderLocate.resolve(stored: relPath, root: libraryRoot)
+        guard Self.regularFile(libraryRoot.appending(path: chosen)) else { return nil }
+        return chosen
+    }
+
+    private static func regularFile(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+
+    private static func directory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
     func openInEditor(_ asset: LibraryAsset) {
-        guard canOpenInEditor(asset), let url = fileURL(for: asset) else { return }
-        if let relative = asset.relPath, let openCatalogFile, MirrorCopy.safeUID(asset.uid) {
+        guard canOpenInEditor(asset), let url = readableFileURL(for: asset) else { return }
+        let relative = locatedRelative(for: asset) ?? asset.relPath
+        if let relative, let openCatalogFile, MirrorCopy.safeUID(asset.uid) {
             openCatalogFile(url, asset.uid, relative)
             return
         }
@@ -4782,7 +4937,10 @@ final class LibraryBrowser {
     }
 
     func showInFinder(_ asset: LibraryAsset) {
-        guard let url = fileURL(for: asset) else { return }
+        guard let url = readableFileURL(for: asset), Self.regularFile(url) else {
+            notice = "Could not find this photo on disk."
+            return
+        }
         selectedUID = asset.uid
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
@@ -5354,6 +5512,7 @@ final class LibraryBrowser {
         let ext = asset.ext?.lowercased() ?? ""
         if media == "pdf" || ext == "pdf" { return true }
         if media == "image" || media == "raw" { return true }
+        if ext == "hdr" || ext == "exr" { return true }
         return false
     }
 

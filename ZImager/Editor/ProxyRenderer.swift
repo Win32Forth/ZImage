@@ -73,6 +73,14 @@ nonisolated enum ProxyRenderer {
            !types.contains(pict) {
             types.append(pict)
         }
+        if let radiance = UTType("public.radiance") ?? UTType(filenameExtension: "hdr"),
+           !types.contains(radiance) {
+            types.append(radiance)
+        }
+        if let exr = UTType("com.ilm.openexr-image") ?? UTType(filenameExtension: "exr"),
+           !types.contains(exr) {
+            types.append(exr)
+        }
         for ext in rawExtensions.sorted() {
             if let type = UTType(filenameExtension: ext), !types.contains(type) {
                 types.append(type)
@@ -132,7 +140,81 @@ nonisolated enum ProxyRenderer {
         guard max(image.width, image.height) <= maxLongEdge else {
             throw ProxyOpenError.thumbnailFailed(fileName: fileName, uti: uti)
         }
-        return ProxyImage(image: image, entryPoint: .imageIOThumbnail, appliedScaleFactor: nil, nativeLongEdge: nil)
+        let shown = displayReferred(image, uti: uti) ?? image
+        return ProxyImage(image: shown, entryPoint: .imageIOThumbnail, appliedScaleFactor: nil, nativeLongEdge: nil)
+    }
+
+    /// Radiance and OpenEXR thumbnails are scene-referred linear floats. Those
+    /// values encode as black on an 8-bit screen when the scene is dark. Shift
+    /// exposure so the log-average luminance sits near middle gray, then store
+    /// 8-bit sRGB. JPEG and the other stills are left as ImageIO decoded them.
+    private static func displayReferred(_ image: CGImage, uti: String) -> CGImage? {
+        guard image.bitmapInfo.contains(.floatComponents), isSceneReferred(uti) else { return nil }
+        guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+              let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let source = CIImage(cgImage: image)
+        let context = CIContext(options: [
+            CIContextOption.cacheIntermediates: false,
+            CIContextOption.workingFormat: CIFormat.RGBAh,
+            CIContextOption.workingColorSpace: linear,
+        ])
+        let shifted: CIImage
+        if let ev = exposureEV(of: source, context: context, linear: linear), abs(ev) >= 0.05 {
+            shifted = source.applyingFilter("CIExposureAdjust", parameters: ["inputEV": ev])
+        } else {
+            shifted = source
+        }
+        let extent = source.extent.integral
+        guard extent.width >= 1, extent.height >= 1 else { return nil }
+        return context.createCGImage(shifted, from: extent, format: .RGBA8, colorSpace: srgb)
+    }
+
+    private static func isSceneReferred(_ uti: String) -> Bool {
+        if uti == "public.radiance" || uti == "com.ilm.openexr-image" { return true }
+        guard let type = UTType(uti) else { return false }
+        if let radiance = UTType("public.radiance"), type.conforms(to: radiance) { return true }
+        if let exr = UTType("com.ilm.openexr-image"), type.conforms(to: exr) { return true }
+        return false
+    }
+
+    /// Exposure, in stops, that brings the log-average luminance near 0.18.
+    /// Clamped so a black file is not pushed without limit and a bright file is not crushed.
+    private static func exposureEV(of image: CIImage, context: CIContext, linear: CGColorSpace) -> Double? {
+        let extent = image.extent
+        guard extent.width >= 1, extent.height >= 1, extent.width.isFinite, extent.height.isFinite else { return nil }
+        let scale = min(1, 64 / max(extent.width, extent.height))
+        let sample = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let box = sample.extent.integral
+        let width = Int(box.width.rounded())
+        let height = Int(box.height.rounded())
+        guard width >= 1, height >= 1 else { return nil }
+        var pixels = [UInt16](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            context.render(
+                sample,
+                toBitmap: base,
+                rowBytes: width * 8,
+                bounds: box,
+                format: .RGBAh,
+                colorSpace: linear
+            )
+        }
+        var sumLog = 0.0
+        var count = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let red = Float(Float16(bitPattern: pixels[index]))
+            let green = Float(Float16(bitPattern: pixels[index + 1]))
+            let blue = Float(Float16(bitPattern: pixels[index + 2]))
+            guard red.isFinite, green.isFinite, blue.isFinite else { continue }
+            let luminance = 0.2126 * Double(max(red, 0)) + 0.7152 * Double(max(green, 0)) + 0.0722 * Double(max(blue, 0))
+            sumLog += log(luminance + 1e-4)
+            count += 1
+        }
+        guard count > 0 else { return nil }
+        let logAverage = exp(sumLog / Double(count))
+        guard logAverage > 0, logAverage.isFinite else { return nil }
+        return min(12, max(-4, log2(0.18 / logAverage)))
     }
 
     /// Decodes RAW so the long edge is about 2560. The scale is applied before

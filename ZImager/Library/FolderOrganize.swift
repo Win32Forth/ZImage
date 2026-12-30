@@ -162,6 +162,31 @@ nonisolated enum FolderOrganize {
         return event(name: name, width: 8, compact: true)
     }
 
+    /// Where Organize put this file when it renamed the event folder. The file name stays.
+    /// A stored path is returned unchanged when none of its folders is an event folder.
+    static func organizedRelatives(_ relative: String) -> [String] {
+        let parts = relative.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return [] }
+        var found: [String] = []
+        for index in 0..<(parts.count - 1) {
+            guard let event = eventFolder(named: parts[index]) else { continue }
+            let rest = parts[(index + 1)...].joined(separator: "/")
+            let candidate = event.relative + "/" + rest
+            guard candidate != relative, !found.contains(candidate) else { continue }
+            found.append(candidate)
+        }
+        return found
+    }
+
+    /// The catalog path when that file is still there. Otherwise the Organize destination, when that file is there.
+    static func readableRelative(_ relative: String, exists: (String) -> Bool) -> String {
+        if exists(relative) { return relative }
+        for candidate in organizedRelatives(relative) where exists(candidate) {
+            return candidate
+        }
+        return relative
+    }
+
     /// Moves the directory onto `Photos/YYYY/`. A name already there is left alone. Nothing inside the directory is opened.
     static func placeEventDirectory(libraryRoot: URL, relative: String) -> EventDirectoryMove {
         guard allows(relative) else { return .failed }

@@ -242,6 +242,38 @@ final class PhotoMergeTests: XCTestCase {
         XCTAssertEqual(MergePreviewViewport.maximumScale, 4)
     }
 
+    func testMergePreviewScrollNotchZoomsAboutThePointer() {
+        var view = MergePreviewViewport.fitted(
+            imageWidth: 100,
+            imageHeight: 80,
+            viewWidth: 50,
+            viewHeight: 40
+        )
+        let point = CGPoint(x: 10, y: 16)
+        let pixelX = (point.x - view.originX) / view.scale
+        let pixelY = (point.y - view.originY) / view.scale
+        view.zoom(
+            by: ZoomController.scrollFactor(deltaY: 3, precise: false),
+            at: point,
+            imageWidth: 100,
+            imageHeight: 80,
+            viewWidth: 50,
+            viewHeight: 40
+        )
+        XCTAssertEqual(view.scale, 0.5 * ZoomController.sqrtTwo, accuracy: 0.0001)
+        XCTAssertEqual((point.x - view.originX) / view.scale, pixelX, accuracy: 0.0001)
+        XCTAssertEqual((point.y - view.originY) / view.scale, pixelY, accuracy: 0.0001)
+        view.zoom(
+            by: ZoomController.scrollFactor(deltaY: -1, precise: false),
+            at: point,
+            imageWidth: 100,
+            imageHeight: 80,
+            viewWidth: 50,
+            viewHeight: 40
+        )
+        XCTAssertEqual(view.scale, 0.5, accuracy: 0.0001)
+    }
+
     func testMergePreviewOptionZoomStopsAtFit() {
         var view = MergePreviewViewport.fitted(
             imageWidth: 100,

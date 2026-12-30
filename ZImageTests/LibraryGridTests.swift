@@ -496,6 +496,41 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertTrue(browser.isVideo(webm))
     }
 
+    func testOpenFollowsAnOrganizedEventFolder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-hdr-open-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Photos/2010/2010-04-14 100SIGMA pond", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let jpeg = folder.appendingPathComponent("SDIM1041_2_3HDR_tonemapped.jpg")
+        let radiance = folder.appendingPathComponent("SDIM1041_2_3HDR.hdr")
+        try Data([0xFF, 0xD8]).write(to: jpeg)
+        try Data([0x23, 0x3F]).write(to: radiance)
+        let browser = LibraryBrowser(
+            client: LibraryAppClient.offline(),
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        var opened: [URL] = []
+        browser.openFile = { url, _ in opened.append(url) }
+        let jpegAsset = LibraryAsset(
+            uid: "jpeg",
+            relPath: "Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg",
+            ext: "jpg",
+            mediaClass: "image"
+        )
+        let hdrAsset = LibraryAsset(
+            uid: "radiance",
+            relPath: "Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR.hdr",
+            ext: "hdr",
+            mediaClass: "other"
+        )
+        XCTAssertTrue(browser.canOpenInEditor(hdrAsset))
+        browser.openPrimary(jpegAsset)
+        browser.openPrimary(hdrAsset)
+        XCTAssertEqual(opened, [jpeg, radiance])
+    }
+
     func testVideoListSortsByDateAndPhotosOmitVideos() async throws {
         let page = Data("""
         {"rows":[
@@ -618,6 +653,114 @@ final class LibraryGridTests: XCTestCase {
         browser.clearNameFilter()
         XCTAssertEqual(browser.nameQuery, "")
         XCTAssertEqual(browser.nameFilter, "")
+    }
+
+    func testSelectFolderClearsTheNameFilterAndOpensThatFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-reveal-\(UUID().uuidString)", isDirectory: true)
+        let catalogFolder = root.appendingPathComponent("Photos/2010/2010-04-07 Palo Duro Canyon", isDirectory: true)
+        let organized = root.appendingPathComponent("Photos/2010/2010-04-14 100SIGMA pond", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/2010", isDirectory: true)
+        try FileManager.default.createDirectory(at: catalogFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: organized, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let canyon = catalogFolder.appendingPathComponent("IMG_8306.hdr")
+        try Data("hdr".utf8).write(to: canyon)
+        let pondName = "SDIM1041_2_3HDR.hdr"
+        let storedPond = "Photos/2010/20100414_100SIGMA pond/\(pondName)"
+        let movedPond = "Photos/2010/2010-04-14 100SIGMA pond/\(pondName)"
+        try Data("pond".utf8).write(to: organized.appendingPathComponent(pondName))
+        let plain = year.appendingPathComponent("plain.jpg")
+        try Data("jpg".utf8).write(to: plain)
+
+        let browser = LibraryBrowser(
+            client: LibraryAppClient.offline(),
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos"
+        browser.nameQuery = "HDR"
+        browser.applyNameFilter()
+        let nested = LibraryAsset(
+            uid: "hdr",
+            relPath: "Photos/2010/2010-04-07 Palo Duro Canyon/IMG_8306.hdr",
+            ext: "hdr",
+            mediaClass: "other"
+        )
+        XCTAssertTrue(FolderReveal.showsMenu(
+            nameFilter: browser.nameFilter,
+            contentSearch: false,
+            photoFolder: FolderReveal.catalogFolder(nested.relPath),
+            openFolder: browser.displayFolder
+        ))
+        XCTAssertTrue(FolderReveal.showsMenu(
+            nameFilter: "",
+            contentSearch: true,
+            photoFolder: "Photos/2010",
+            openFolder: "Photos/2010"
+        ))
+        XCTAssertFalse(FolderReveal.showsMenu(
+            nameFilter: "",
+            contentSearch: false,
+            photoFolder: "Photos/2010",
+            openFolder: "Photos/2010"
+        ))
+        XCTAssertNil(FolderReveal.catalogFolder("IMG_8306.hdr"))
+
+        let missing = LibraryAsset(
+            uid: "gone",
+            relPath: "Photos/2010/2010-04-07 Missing/IMG_0001.hdr",
+            ext: "hdr",
+            mediaClass: "other"
+        )
+        browser.showContainingFolder(of: missing)
+        XCTAssertEqual(browser.displayFolder, "Photos")
+        XCTAssertEqual(browser.nameFilter, "HDR")
+        XCTAssertEqual(browser.notice, "Could not read this folder.")
+
+        XCTAssertEqual(browser.locatedRelative(for: nested), nested.relPath)
+        browser.showContainingFolder(of: nested)
+        XCTAssertEqual(browser.displayFolder, "Photos/2010/2010-04-07 Palo Duro Canyon")
+        XCTAssertEqual(browser.nameFilter, "")
+        XCTAssertEqual(browser.nameQuery, "")
+        XCTAssertNil(browser.notice)
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.selectedUID, "folder-still:" + (nested.relPath ?? ""))
+
+        let pond = LibraryAsset(uid: "pond", relPath: storedPond, ext: "hdr", mediaClass: "other")
+        XCTAssertEqual(browser.locatedRelative(for: pond), movedPond)
+        browser.displayFolder = "Photos"
+        browser.nameQuery = "HDR"
+        browser.applyNameFilter()
+        browser.showContainingFolder(of: pond)
+        XCTAssertEqual(browser.displayFolder, "Photos/2010/2010-04-14 100SIGMA pond")
+        XCTAssertEqual(browser.nameFilter, "")
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.selectedUID, "folder-still:" + movedPond)
+
+        browser.displayFolder = "Photos/2010"
+        browser.nameQuery = "HDR"
+        browser.applyNameFilter()
+        browser.showContainingFolder(of: LibraryAsset(uid: "here", relPath: "Photos/2010/plain.jpg", ext: "jpg", mediaClass: "image"))
+        XCTAssertEqual(browser.displayFolder, "Photos/2010")
+        XCTAssertEqual(browser.nameFilter, "")
+        await browser.reload(media: "photo")
+        XCTAssertEqual(browser.selectedUID, "folder-still:Photos/2010/plain.jpg")
+
+        let trip = year.appendingPathComponent("Trip", isDirectory: true)
+        try FileManager.default.createDirectory(at: trip, withIntermediateDirectories: true)
+        try Data("moved".utf8).write(to: trip.appendingPathComponent("plain.jpg"))
+        try FileManager.default.removeItem(at: plain)
+        let shifted = LibraryAsset(uid: "shifted", relPath: "Photos/2010/plain.jpg", ext: "jpg", mediaClass: "image")
+        XCTAssertEqual(browser.locatedRelative(for: shifted), "Photos/2010/Trip/plain.jpg")
+        XCTAssertEqual(
+            browser.readableFileURL(for: shifted)?.lastPathComponent,
+            "plain.jpg"
+        )
+        browser.displayFolder = "Photos"
+        browser.showContainingFolder(of: shifted)
+        XCTAssertEqual(browser.displayFolder, "Photos/2010/Trip")
+        XCTAssertNil(browser.notice)
     }
 
     func testNameFilterReadsPagesAfterTheFirstTwoHundred() async throws {

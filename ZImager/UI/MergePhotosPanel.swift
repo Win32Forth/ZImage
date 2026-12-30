@@ -65,7 +65,7 @@ struct MergePhotosPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("Merge order")
             if previewing {
-                Text("Arrow keys move the second photo. Click zooms in. Option-click zooms out. Hold Space and drag to move the view.")
+                Text("Arrow keys move the second photo. Scroll up zooms in at the pointer. Scroll down zooms out. Click zooms in. Option-click zooms out. Hold Space and drag to move the view.")
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -310,8 +310,8 @@ struct MergePreviewViewport: Equatable {
     }
 }
 
-/// The joined photo in the center. A click zooms in at the pointer. Option-click zooms out.
-/// Space-drag moves the whole photo.
+/// The joined photo in the center. Scroll up zooms in at the pointer. Scroll down zooms out.
+/// A click zooms in at the pointer. Option-click zooms out. Space-drag moves the whole photo.
 struct MergePreviewCanvas: View {
     var image: CGImage
     var fitted: Bool
@@ -399,7 +399,8 @@ private struct MergePreviewScroll: NSViewRepresentable {
     }
 }
 
-/// Draws the join itself. A click zooms about the pointer. Space-drag moves the whole photo.
+/// Draws the join itself. Scroll zooms about the pointer. A click zooms about the pointer.
+/// Space-drag moves the whole photo.
 final class MergePreviewHost: NSView {
     var onUserZoom: () -> Void = {}
     private var picture: CGImage?
@@ -558,6 +559,31 @@ final class MergePreviewHost: NSView {
         )
         needsDisplay = true
         onUserZoom()
+    }
+
+    /// Scroll up zooms in about the pointer. Scroll down zooms out.
+    /// A mouse notch is one step, including a wheel that reports precise deltas with no gesture phase.
+    /// A trackpad scroll is continuous, and its momentum keeps zooming. A clicky wheel does not coast.
+    override func scrollWheel(with event: NSEvent) {
+        let trackpad = event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
+        if !trackpad, !event.momentumPhase.isEmpty { return }
+        guard let picture, event.scrollingDeltaY != 0, bounds.width > 1, bounds.height > 1 else { return }
+        let factor = ZoomController.scrollFactor(deltaY: Double(event.scrollingDeltaY), precise: trackpad)
+        guard factor != 1 else { return }
+        let before = viewport.scale
+        viewport.zoom(
+            by: CGFloat(factor),
+            at: topDown(event),
+            imageWidth: picture.width,
+            imageHeight: picture.height,
+            viewWidth: bounds.width,
+            viewHeight: bounds.height
+        )
+        if viewport.scale != before {
+            fitted = false
+            onUserZoom()
+        }
+        needsDisplay = true
     }
 
     override func keyDown(with event: NSEvent) {

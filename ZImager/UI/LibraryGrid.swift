@@ -101,6 +101,14 @@ struct LibraryGrid: View {
                     )
                     .padding(.horizontal, 8)
                 }
+                if let meter = browser.moveMeter {
+                    TouchupProgressBar(
+                        meter: meter,
+                        identifier: "Move progress",
+                        caption: rescanProgressCaption(meter)
+                    )
+                    .padding(.horizontal, 8)
+                }
             }
             PreviewSizeSlider(points: Binding(
                 get: { browser.previewPoints },
@@ -456,6 +464,19 @@ struct LibraryGrid: View {
                 browser.showInFinder(asset)
             }
             .disabled(browser.fileURL(for: asset) == nil)
+            if FolderReveal.showsMenu(
+                nameFilter: browser.nameFilter,
+                contentSearch: browser.contentHits != nil,
+                photoFolder: FolderReveal.catalogFolder(asset.relPath),
+                openFolder: browser.displayFolder
+            ) {
+                Button(FolderReveal.selectFolder) {
+                    browser.selectedUID = asset.uid
+                    browser.showContainingFolder(of: asset)
+                }
+                .accessibilityIdentifier("Select folder")
+                .help("Shows this photo's folder in the tree, clears the name filter, and selects the photo. A photo search returns to that folder.")
+            }
             Menu(LibraryItemMenu.openWith) {
                 let targets = browser.openWithTargets(for: asset)
                 if targets.isEmpty {

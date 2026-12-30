@@ -41,7 +41,11 @@ struct FolderFileDetails: View {
     private var dateFacts: some View {
         if let entry {
             line(entry.name)
-            line(entry.url.path)
+            if entry.isDirectory {
+                line(entry.url.path)
+            } else {
+                pathLink(entry)
+            }
             line(model.sizeLabel(for: entry))
             if entry.isVideo {
                 line("Video")
@@ -63,8 +67,38 @@ struct FolderFileDetails: View {
         }
     }
 
+    private func pathLink(_ entry: FolderEntry) -> some View {
+        Button {
+            model.showContainingFolder(of: entry)
+        } label: {
+            Text(entry.url.path)
+                .font(.system(size: 12))
+                .underline()
+                .foregroundStyle(ChromePalette.toolActive)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("Photo path")
+        .help("Shows this photo's folder and selects the photo.")
+    }
+
     @ViewBuilder
     private var preview: some View {
+        if let entry, !entry.isDirectory {
+            previewPicture
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    model.showContainingFolder(of: entry)
+                }
+                .help("Shows this photo's folder and selects the photo.")
+        } else {
+            previewPicture
+        }
+    }
+
+    @ViewBuilder
+    private var previewPicture: some View {
         if let entry, let data = model.editedPreviewData(for: entry), let image = NSImage(data: data) {
             Image(nsImage: image)
                 .resizable()

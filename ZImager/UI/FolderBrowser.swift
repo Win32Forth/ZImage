@@ -387,9 +387,9 @@ enum EditorFolderBookmark {
 /// PDF and sidecars stay off this grid. X3F is listed. Its cell uses the embedded preview.
 /// With `includeSubfolders`, stills and videos in nested folders are included.
 nonisolated enum FolderListing {
-    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, PICT, PSD, and X3F. Camera raw extensions are on `ProxyRenderer`.
+    /// JPEG, PNG, GIF, BMP, TIFF, WebP, HEIC, PICT, PSD, Radiance, OpenEXR, and X3F. Camera raw extensions are on `ProxyRenderer`.
     static let stillExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "pict", "psd", "x3f",
+        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "pict", "psd", "hdr", "exr", "x3f",
     ]
 
     static func list(folder: URL, includeSubfolders: Bool = false) throws -> [FolderEntry] {
@@ -1077,15 +1077,24 @@ struct FolderBrowser: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                        ForEach(images) { entry in
-                            cell(entry)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                            ForEach(images) { entry in
+                                cell(entry)
+                                    .id(entry.id)
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .modifier(KeptScroll(visible: onScreen && model.showsFolderGrid, key: "\(folderKey ?? "")|\(model.folderPageIndex)"))
+                    .onChange(of: model.folderRevealTick) { _, _ in
+                        guard let key = model.selectedFolderKey else { return }
+                        Task { @MainActor in
+                            scroller.scrollTo(key, anchor: .center)
                         }
                     }
-                    .padding(16)
                 }
-                .modifier(KeptScroll(visible: onScreen && model.showsFolderGrid, key: "\(folderKey ?? "")|\(model.folderPageIndex)"))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1192,6 +1201,19 @@ struct FolderBrowser: View {
             }
             Button(EditorImageMenu.showInFinder) {
                 model.showInFinder(entry)
+            }
+            if FolderReveal.showsMenu(
+                nameFilter: model.folderNameFilter,
+                contentSearch: false,
+                photoFolder: FolderEntry.cacheKey(for: entry.url.deletingLastPathComponent()),
+                openFolder: model.folderURL.map { FolderEntry.cacheKey(for: $0) } ?? ""
+            ) {
+                Button(FolderReveal.selectFolder) {
+                    model.selectFolderEntry(entry, shift: false)
+                    model.showContainingFolder(of: entry)
+                }
+                .accessibilityIdentifier("Select folder")
+                .help("Shows this photo's folder in the tree, clears the name filter, and selects the photo.")
             }
             Menu(entry.isVideo ? LibraryItemMenu.openWith : EditorImageMenu.openIn) {
                 let targets = entry.isVideo ? model.videoApplications(for: entry) : model.imageApplications(for: entry)

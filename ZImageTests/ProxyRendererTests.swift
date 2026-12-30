@@ -79,6 +79,64 @@ final class ProxyRendererTests: XCTestCase {
         XCTAssertEqual(proxy.height, 50)
     }
 
+    func testOpenEXRUsesThumbnailEntryPoint() throws {
+        let exr = try XCTUnwrap(UTType("com.ilm.openexr-image") ?? UTType(filenameExtension: "exr"))
+        let radiance = try XCTUnwrap(UTType("public.radiance") ?? UTType(filenameExtension: "hdr"))
+        XCTAssertTrue(ProxyRenderer.openableContentTypes.contains(exr))
+        XCTAssertTrue(ProxyRenderer.openableContentTypes.contains(radiance))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).exr")
+        try writeRaster(width: 40, height: 24, uti: exr, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let proxy = try ProxyRenderer.open(url: url)
+        XCTAssertEqual(proxy.entryPoint, .imageIOThumbnail)
+        XCTAssertEqual(proxy.width, 40)
+        XCTAssertEqual(proxy.height, 24)
+    }
+
+    func testDarkRadianceOpensAsAVisiblePicture() throws {
+        let dark = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).hdr")
+        let middle = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).hdr")
+        try writeRadiance(width: 4, height: 4, red: 0.002, green: 0.0015, blue: 0.001, to: dark)
+        try writeRadiance(width: 4, height: 4, red: 0.18, green: 0.18, blue: 0.18, to: middle)
+        defer {
+            try? FileManager.default.removeItem(at: dark)
+            try? FileManager.default.removeItem(at: middle)
+        }
+
+        let lifted = try ProxyRenderer.open(url: dark)
+        XCTAssertEqual(lifted.entryPoint, .imageIOThumbnail)
+        XCTAssertEqual(lifted.width, 4)
+        XCTAssertEqual(lifted.height, 4)
+        XCTAssertEqual(lifted.image.bitsPerComponent, 8)
+        XCTAssertFalse(lifted.image.bitmapInfo.contains(.floatComponents))
+        let darkPixel = try centerPixel(lifted.image)
+        XCTAssertGreaterThan(darkPixel[0], 40)
+        XCTAssertGreaterThan(darkPixel[1], 40)
+        XCTAssertLessThan(darkPixel[0], 230)
+
+        let held = try ProxyRenderer.open(url: middle)
+        let gray = try centerPixel(held.image)
+        XCTAssertGreaterThan(gray[1], 70)
+        XCTAssertLessThan(gray[1], 180)
+
+        let jpeg = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).jpg")
+        try writeRaster(width: 8, height: 8, uti: .jpeg, to: jpeg)
+        defer { try? FileManager.default.removeItem(at: jpeg) }
+        let photo = try ProxyRenderer.open(url: jpeg)
+        XCTAssertEqual(photo.image.bitsPerComponent, 8)
+        let blue = try centerPixel(photo.image)
+        XCTAssertGreaterThan(blue[0], 40)
+        XCTAssertLessThan(blue[0], 70)
+        XCTAssertGreaterThan(blue[1], 100)
+        XCTAssertLessThan(blue[1], 140)
+        XCTAssertGreaterThan(blue[2], 160)
+        XCTAssertLessThan(blue[2], 200)
+    }
+
     func testX3FAndPDFAreRejectedWithoutAProxy() throws {
         let x3f = FileManager.default.temporaryDirectory.appendingPathComponent("sample.x3f")
         try Data([0x46, 0x4F, 0x56, 0x62]).write(to: x3f)
@@ -136,6 +194,48 @@ final class ProxyRendererTests: XCTestCase {
         }
         XCTFail("Missing test fixture \(name).\(ext)")
         throw ProxyOpenError.cannotRead("\(name).\(ext)")
+    }
+
+    /// Flat Radiance RGBE. Width stays under 8 so each scanline is uncompressed.
+    private func writeRadiance(width: Int, height: Int, red: Float, green: Float, blue: Float, to url: URL) throws {
+        var bytes = Data("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y \(height) +X \(width)\n".utf8)
+        let pixel = radianceSample(red: red, green: green, blue: blue)
+        for _ in 0..<(width * height) {
+            bytes.append(contentsOf: pixel)
+        }
+        try bytes.write(to: url)
+    }
+
+    private func radianceSample(red: Float, green: Float, blue: Float) -> [UInt8] {
+        let peak = max(red, max(green, blue))
+        guard peak >= 1e-32 else { return [0, 0, 0, 0] }
+        let exponent = Int(floor(log2(Double(peak)))) + 1
+        let mantissa = peak / Float(pow(2, Double(exponent)))
+        let scale = mantissa * 256 / peak
+        func channel(_ value: Float) -> UInt8 {
+            UInt8(clamping: Int(value * scale))
+        }
+        return [channel(red), channel(green), channel(blue), UInt8(clamping: exponent + 128)]
+    }
+
+    private func centerPixel(_ image: CGImage) throws -> [UInt8] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            XCTFail("Could not read a pixel")
+            return [0, 0, 0, 0]
+        }
+        let x = image.width / 2
+        let y = image.height / 2
+        context.draw(image, in: CGRect(x: -x, y: -y, width: image.width, height: image.height))
+        return pixel
     }
 
     private func writeRaster(width: Int, height: Int, uti: UTType, to url: URL) throws {

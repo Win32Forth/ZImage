@@ -80,9 +80,15 @@ final class EditorModel {
     var folderListingReady = false
     /// Bar above the disk folder grid. Nil when the page on screen has its previews.
     var folderPreviewMeter: TouchupMeter?
+    /// Move to Folder on Disk. Nil when a move is not running.
+    var moveMeter: TouchupMeter?
     /// Words on that bar. "Reading this folder." while the names load, then "Reading previews. N of M."
     var folderPreviewProgress: String?
     var folderMessage: String?
+    /// Bumped after Select folder or the path link chooses a photo, so the grid scrolls to it.
+    var folderRevealTick = 0
+    /// The next folder listing should scroll to the photo just chosen.
+    var pendingFolderReveal = false
     var showsFolderGrid = false {
         didSet {
             if showsFolderGrid {
@@ -394,6 +400,7 @@ final class EditorModel {
 
     /// Shows stills in one folder under the open tree. Subfolders stay in the tree.
     func selectBrowseFolder(_ url: URL) {
+        pendingFolderReveal = false
         guard isInsideFolderScope(url) else { return }
         cancelDiskMergePreview()
         folderURL = url
@@ -527,6 +534,35 @@ final class EditorModel {
         folderNameQuery = ""
         folderNameFilter = ""
         folderPage = 0
+    }
+
+    /// Shows this photo's folder in the tree, clears the name filter, and selects the photo.
+    func showContainingFolder(of entry: FolderEntry) {
+        guard !entry.isDirectory else { return }
+        let folder = entry.url.deletingLastPathComponent()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              isInsideFolderScope(folder) else {
+            folderMessage = "Could not read this folder."
+            return
+        }
+        if folderMessage == "Could not read this folder." { folderMessage = nil }
+        clearFolderNameFilter()
+        let key = entry.id
+        selectedFolderKey = key
+        selectedFolderKeys = [key]
+        folderSelectionOrder = [key]
+        folderSelectionAnchor = key
+        let open = folderURL.map { FolderEntry.cacheKey(for: $0) }
+        if open == FolderEntry.cacheKey(for: folder) {
+            if let index = folderPhotos.firstIndex(where: { $0.id == key }) {
+                folderPage = index / FolderPage.limit
+            }
+            folderRevealTick += 1
+            return
+        }
+        selectBrowseFolder(folder)
+        pendingFolderReveal = true
     }
 
     /// Stills in the folder grid, in the order the grid shows them. Videos stay put.
@@ -825,14 +861,31 @@ final class EditorModel {
             var moved = 0
             var stayed = 0
             var directories: [URL] = []
+            var gone: [String] = []
             for (index, item) in items.enumerated() {
-                self.folderRotateNote = "Moving \(index + 1) of \(total) to \(item.directory.lastPathComponent)."
+                let stepTitle = "Moving \(index + 1) of \(total)"
+                self.folderRotateNote = "\(stepTitle) to \(item.directory.lastPathComponent)."
+                self.moveMeter = TouchupMeter(
+                    title: stepTitle,
+                    done: index,
+                    total: total,
+                    fraction: Double(index) / Double(total)
+                )
                 await Task.yield()
                 let step = await Task.detached {
                     FolderMove.perform(files: [item])
                 }.value
                 moved += step.moved
                 stayed += step.stayed
+                if step.moved > 0 {
+                    gone.append(FolderEntry.cacheKey(for: item.source))
+                }
+                self.moveMeter = TouchupMeter(
+                    title: stepTitle,
+                    done: index + 1,
+                    total: total,
+                    fraction: Double(index + 1) / Double(total)
+                )
                 for directory in step.directories {
                     let key = FolderEntry.cacheKey(for: directory)
                     if !directories.contains(where: { FolderEntry.cacheKey(for: $0) == key }) {
@@ -842,9 +895,18 @@ final class EditorModel {
             }
             stayed += chosen.count - items.count
             self.folderRotateBusy = false
+            self.moveMeter = nil
             if moved > 0 {
+                let left = Set(gone)
+                self.folderEntries.removeAll { left.contains($0.id) }
+                self.selectedFolderKeys.subtract(left)
+                self.folderSelectionOrder.removeAll { left.contains($0) }
+                if let key = self.selectedFolderKey, left.contains(key) {
+                    self.selectedFolderKey = self.selectedFolderKeys.first
+                    self.folderSelectionAnchor = self.selectedFolderKey
+                }
+                self.folderListingReady = true
                 self.noteDiskFoldersCreated(directories)
-                self.reloadFolderListing()
             }
             let labels = directories.map { self.diskPlaceLabel(root: root, directory: $0) }
             let outcome = FolderMove.Outcome(moved: moved, stayed: stayed, directories: labels)
@@ -3247,6 +3309,7 @@ final class EditorModel {
             }.value
             guard generation == self.folderGeneration else { return }
             guard let listed else {
+                self.pendingFolderReveal = false
                 self.folderEntries = []
                 self.selectedFolderKey = nil
                 self.selectedFolderKeys = []
@@ -3271,6 +3334,14 @@ final class EditorModel {
                 self.folderSelectionAnchor = nil
             } else if let key = self.selectedFolderKey, !self.selectedFolderKeys.contains(key) {
                 self.selectedFolderKey = self.selectedFolderKeys.first
+            }
+            if self.pendingFolderReveal {
+                self.pendingFolderReveal = false
+                if let key = self.selectedFolderKey,
+                   let index = self.folderPhotos.firstIndex(where: { $0.id == key }) {
+                    self.folderPage = index / FolderPage.limit
+                }
+                self.folderRevealTick += 1
             }
             self.folderListingReady = true
             self.folderMessage = nil
@@ -7017,11 +7088,18 @@ struct Chrome: View {
                     .accessibilityIdentifier("Folder print")
                     .help("Prints each selected photo.")
             }
+            if let meter = model.moveMeter {
+                TouchupProgressBar(
+                    meter: meter,
+                    identifier: "Move progress",
+                    caption: rescanProgressCaption(meter)
+                )
+            }
             if let note = model.folderRotateNote {
                 Text(note)
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.ink)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .accessibilityIdentifier("Rotate status")
             }
         }

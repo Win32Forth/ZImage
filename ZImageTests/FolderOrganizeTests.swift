@@ -257,6 +257,20 @@ final class FolderOrganizeTests: XCTestCase {
             FolderOrganize.eventFolder(named: "20231118_100_PANA Chili Cookoff")?.relative,
             "Photos/2023/2023-11-18 Chili Cookoff"
         )
+        XCTAssertEqual(
+            FolderOrganize.organizedRelatives("Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR.hdr"),
+            ["Photos/2010/2010-04-14 100SIGMA pond/SDIM1041_2_3HDR.hdr"]
+        )
+        XCTAssertEqual(
+            FolderOrganize.organizedRelatives("Photos/Photos 2023/20231225_from 1970s/inside/a.jpg"),
+            ["Photos/2023/2023-12-25 from 1970s/inside/a.jpg"]
+        )
+        XCTAssertTrue(FolderOrganize.organizedRelatives("Photos/2010/2010-04-14 100SIGMA pond/a.jpg").isEmpty)
+        let stored = "Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg"
+        let moved = "Photos/2010/2010-04-14 100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg"
+        XCTAssertEqual(FolderOrganize.readableRelative(stored) { $0 == stored }, stored)
+        XCTAssertEqual(FolderOrganize.readableRelative(stored) { $0 == moved }, moved)
+        XCTAssertEqual(FolderOrganize.readableRelative(stored) { _ in false }, stored)
     }
 
     func testAnEventFolderMovesAsOneDirectory() throws {

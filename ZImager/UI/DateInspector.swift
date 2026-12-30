@@ -9,6 +9,8 @@ struct DateInspector: View {
     @State private var captureText = ""
     @State private var header = ReviewHeaderFacts(opened: false, lines: [])
     @State private var fileDateLine = ""
+    /// The file double-click opens, captured when this photo's location is about to be shown.
+    @State private var locatedPath: String?
     @State private var confirmsOrganize = false
     @State private var organizeFolder = ""
     @State private var confirmsEmptyClean = false
@@ -96,17 +98,36 @@ struct DateInspector: View {
                     }
                 }
                 .clipped()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard let asset = selectedAsset else { return }
+                    browser.showContainingFolder(of: asset)
+                }
                 .accessibilityIdentifier("Review preview")
+                .help("Shows this photo's folder and selects the photo.")
         }
     }
 
     @ViewBuilder
     private var dateFacts: some View {
         if let asset = selectedAsset {
-            ForEach(ReviewCatalogFacts.lines(for: asset), id: \.self) { line in
-                inspectorLine(line)
+            let facts = ReviewCatalogFacts.lines(for: asset)
+            let stored = asset.relPath
+            if let stored, facts.first == stored {
+                if let locatedPath {
+                    pathLink(locatedPath, asset: asset)
+                } else {
+                    inspectorLine(stored)
+                }
+                ForEach(Array(facts.dropFirst()), id: \.self) { line in
+                    inspectorLine(line)
+                }
+            } else {
+                ForEach(facts, id: \.self) { line in
+                    inspectorLine(line)
+                }
             }
-            ForEach(PathCapture.lines(for: asset.relPath), id: \.self) { line in
+            ForEach(PathCapture.lines(for: locatedPath ?? stored), id: \.self) { line in
                 inspectorLine(line)
             }
             ForEach(header.lines, id: \.self) { line in
@@ -178,13 +199,33 @@ struct DateInspector: View {
         return "Loading preview"
     }
 
+    private func pathLink(_ path: String, asset: LibraryAsset) -> some View {
+        Button {
+            browser.showContainingFolder(of: asset)
+        } label: {
+            Text(path)
+                .font(.system(size: 12))
+                .underline()
+                .foregroundStyle(ChromePalette.toolActive)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("Photo path")
+        .help("Shows this photo's folder and selects the photo.")
+    }
+
     private func showSelection() async {
         header = ReviewHeaderFacts(opened: false, lines: [])
         fileDateLine = ""
+        locatedPath = nil
         let uid = browser.selectedUID
+        if let asset = selectedAsset {
+            locatedPath = browser.locatedRelative(for: asset)
+        }
         captureText = ReviewCatalogFacts.editableDate(selectedAsset?.captureTime)
         await browser.ensurePreview(for: uid)
-        guard let uid, browser.selectedUID == uid, let asset = selectedAsset, let url = browser.fileURL(for: asset) else {
+        guard let uid, browser.selectedUID == uid, let asset = selectedAsset, let url = browser.readableFileURL(for: asset) else {
             return
         }
         let video = selectedIsVideo

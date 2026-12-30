@@ -41,6 +41,37 @@ final class LibraryActivityTests: XCTestCase {
         XCTAssertFalse(LibraryActivity.hasWork(root: root))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".zimage/mac-activities.json").path))
     }
+
+    func testAMovedFileKeepsItsNewFolderWhenTheCatalogStillHasTheOldOne() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-locate-\(UUID().uuidString)", isDirectory: true)
+        let year = root.appendingPathComponent("Photos/1964", isDirectory: true)
+        let trip = year.appendingPathComponent("Trip", isDirectory: true)
+        try FileManager.default.createDirectory(at: trip, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stored = "Photos/1964/a.jpg"
+        let moved = "Photos/1964/Trip/a.jpg"
+        try Data("a".utf8).write(to: root.appending(path: moved))
+        XCTAssertEqual(FolderLocate.resolve(stored: stored, root: root), moved)
+
+        let other = year.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("b".utf8).write(to: other.appendingPathComponent("b.jpg"))
+        let parked = "Photos/1964/Old/b.jpg"
+        XCTAssertEqual(FolderLocate.resolve(stored: parked, root: root), "Photos/1964/Other/b.jpg")
+
+        try Data("d".utf8).write(to: other.appendingPathComponent("d.jpg"))
+        try Data("d".utf8).write(to: trip.appendingPathComponent("d.jpg"))
+        XCTAssertEqual(FolderLocate.resolve(stored: "Photos/1964/Alone/d.jpg", root: root), "Photos/1964/Alone/d.jpg")
+
+        let queued = "Photos/1950/c.jpg"
+        let landed = "Photos/1964/Trip/c.jpg"
+        try Data("c".utf8).write(to: root.appending(path: landed))
+        LibraryActivity.enqueue(paths: [queued, landed], root: root)
+        XCTAssertEqual(FolderLocate.resolve(stored: queued, root: root), landed)
+        LibraryActivity.remove(paths: [queued, landed], root: root)
+        XCTAssertEqual(FolderLocate.resolve(stored: queued, root: root), landed)
+    }
 }
 
 @MainActor

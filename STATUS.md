@@ -14,6 +14,42 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-30 — ZImager 2.2.7 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.7-macOS.dmg` and GitHub release v2.2.7.
+- Notes: The disk image is `Releases/ZImager-2.2.7-macOS.dmg`, sha256 `b1e967a092b1602cd3750666ae554e53bd659017fdd92e0c9b26595fc47b11a2`, 33601159 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.7-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `1071e3cd-be2f-4e35-9c67-bb33eb7dc913` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `5fa9cd75-feb4-4959-a67c-55cdfc3a5887` Accepted. Marketing version 2.2.7 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 30, 2026. A Radiance `.hdr` or OpenEXR `.exr` opens in the editor. A dark float file is shifted toward middle gray. JPEG is unchanged. A renamed event folder opens from the folder on disk when the catalog still has the old name. The Date panel path and preview, Select folder, and Show in Finder use that file. Move to Folder shows a bar for each file, then a bar while the catalog records the move. The photos leave the grid when the files have moved. When Photos still names the old folder, those three use the subfolder the file is in. The join preview zooms with the scroll wheel at the pointer. The 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay. The 1.9.6 image stays removed. `/Applications/ZImager.app` was not replaced.
+
+## 2026-12-30 — A moved photo keeps its real folder
+
+- Status: done
+- Scope: Date panel, Show in Finder, and Select folder while Photos is selected.
+- Notes: Photos is the catalog list. After Move to Folder puts a file in a subfolder, that list can still name the old folder until the catalog records the move. The Date panel, Show in Finder, and Select folder were using that old folder, so Finder did not open and Select folder said it could not read the folder. Double-click already followed the file. Those three now use the same file. A recorded move is kept until the catalog path itself is the file on disk. A file the catalog still names in its old folder is also found one level down, when that name is there only once. The helper is unchanged.
+
+## 2026-12-30 — Move selected files shows its progress
+
+- Status: done
+- Scope: Move to Folder, Disk and Server.
+- Notes: Moving 14 files spent the minutes after the files were already in the new folder. The notice stayed on the last move line while the catalog recorded the folder that lost the files and the folder that gained them, then the open folder was listed again. The move bar now counts each file, then switches to Recording the move in the catalog. Those files leave the grid as soon as they have moved. The open folder is not listed again. A library rescan keeps running, and Move to Folder is available again once the files have moved. The catalog write can still wait while that rescan is using the helper. The helper is unchanged.
+
+## 2026-12-30 — Select the photo's folder
+
+- Status: done
+- Scope: Folder view, Disk and Server.
+- Notes: File search adds Select folder to the photo menu. The Date panel path is a link, and so is the preview. Both use the file double-click already opens, including a file whose event folder was renamed. That folder is selected, the name filter is cleared, and the photo is selected in the grid. A folder that is not on disk is left unselected. On the server, this also leaves Search what is in the photo and returns to the folder page. Disk uses the file path the same way. Disk has no photo-content search. The helper is unchanged. The catalog path is not rewritten.
+
+## 2026-12-30 — Open a renamed HDR photo
+
+- Status: done
+- Scope: Server Find open, Date panel, Radiance and OpenEXR.
+- Notes: Find for HDR lists photographs whose names contain those letters, including Radiance `.hdr` and OpenEXR `.exr`. Double-click opens those two formats with the same ImageIO thumbnail as a JPEG. A float Radiance or OpenEXR thumbnail is linear scene light, so a dark file was a black picture. Opening shifts exposure until the log-average luminance is near middle gray, then stores 8-bit sRGB. A file already near middle gray barely changes. JPEG is unchanged. A file whose event folder was renamed to `YYYY-MM-DD` and the event name opens from that folder when the catalog still has the old folder name. The Date panel reads that same file. The catalog path is not rewritten. The helper is unchanged.
+
+## 2026-12-30 — Join preview scroll zoom
+
+- Status: done
+- Scope: Merge preview.
+- Notes: Scroll up zooms the joined photo in at the pointer. Scroll down zooms out. A mouse notch is one square-root-of-two step, the same step as a click. A precise trackpad scroll is that step spread over 60 points, and its momentum keeps zooming. A clicky wheel does not coast. Zooming out stops when the whole join fits. The two photos keep the placement set with the arrow keys. The helper is unchanged.
+
 ## 2026-12-29 — ZImager 2.2.6 disk image
 
 - Status: done
