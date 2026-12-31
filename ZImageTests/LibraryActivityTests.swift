@@ -745,3 +745,135 @@ private final class MoveRescanScript: @unchecked Sendable {
         return HelperResponse(status: 404, body: Data())
     }
 }
+
+import XCTest
+@testable import ZImager
+
+@MainActor
+final class WorkEngineTests: XCTestCase {
+    func testAFullLaneRunsTheUserTaskBeforeEarlierBackgroundWork() async {
+        let engine = WorkEngine()
+        let holder = Gate()
+        let user = Gate()
+        let background = engine.submit(title: "Catalog pages", lane: .catalog, priority: .background) { _ in
+            await holder.wait()
+        }
+        let waiting = engine.submit(title: "Later page", lane: .catalog, priority: .background) { _ in
+            await user.wait()
+        }
+        let now = engine.submit(title: "Open photo", lane: .catalog, priority: .user) { _ in
+            await user.wait()
+        }
+        XCTAssertEqual(engine.task(background)?.state, .running)
+        XCTAssertEqual(engine.task(waiting)?.state, .queued)
+        XCTAssertEqual(engine.task(now)?.state, .queued)
+        holder.open()
+        await waitUntil { engine.task(now)?.state == .running }
+        XCTAssertEqual(engine.task(waiting)?.state, .queued)
+        user.open()
+        await waitUntil { engine.results.count == 3 }
+        XCTAssertEqual(engine.results.map(\.title), ["Later page", "Open photo", "Catalog pages"])
+        XCTAssertTrue(engine.active.isEmpty)
+    }
+
+    func testTheFileLaneKeepsTheFourthTaskQueued() async {
+        let engine = WorkEngine()
+        let gate = Gate()
+        var ids: [UUID] = []
+        for number in 0..<4 {
+            ids.append(engine.submit(title: "File \(number)", lane: .file, priority: .background) { _ in
+                await gate.wait()
+            })
+        }
+        XCTAssertEqual(ids.prefix(3).compactMap { engine.task($0)?.state }, [.running, .running, .running])
+        XCTAssertEqual(engine.task(ids[3])?.state, .queued)
+        gate.open()
+        await waitUntil { engine.active.isEmpty }
+        XCTAssertEqual(engine.results.count, 4)
+    }
+
+    func testTheSameKeyRunsOneTaskAtATime() async {
+        let engine = WorkEngine()
+        let gate = Gate()
+        let first = engine.submit(title: "Move", lane: .file, priority: .background, key: "Photos/2010") { _ in
+            await gate.wait()
+        }
+        let second = engine.submit(title: "Organize", lane: .file, priority: .user, key: "Photos/2010") { _ in }
+        XCTAssertEqual(engine.task(first)?.state, .running)
+        XCTAssertEqual(engine.task(second)?.state, .queued)
+        gate.open()
+        await waitUntil { engine.task(second)?.state == nil }
+        XCTAssertEqual(engine.results.map(\.title), ["Organize", "Move"])
+    }
+
+    func testADroppedTaskLeavesNoResult() {
+        let engine = WorkEngine()
+        let id = engine.begin(title: "Reading previews.", detail: "Reading previews.", lane: .file, priority: .background)
+        engine.drop(id)
+        XCTAssertTrue(engine.active.isEmpty)
+        XCTAssertTrue(engine.results.isEmpty)
+    }
+
+    func testRecordingUsesTheCatalogLane() {
+        let engine = WorkEngine()
+        let meter = TouchupMeter(title: "Recording the move in the catalog.", done: 6, total: 2587, fraction: 6 / 2587)
+        let id = engine.reflect(existing: nil, meter: meter, lane: .file, priority: .user)
+        let task = id.flatMap { engine.task($0) }
+        XCTAssertEqual(task?.lane, .catalog)
+        XCTAssertEqual(task?.priority, .background)
+        XCTAssertEqual(task?.done, 6)
+        XCTAssertEqual(task?.total, 2587)
+        XCTAssertEqual(task?.line, "Recording the move in the catalog, 6 of 2,587")
+    }
+
+    func testAMoveMeterBecomesATaskAndAClearRemovesIt() {
+        let engine = WorkEngine.shared
+        engine.reset()
+        defer { engine.reset() }
+        let model = EditorModel()
+        model.moveMeter = TouchupMeter(title: "Moving 1 of 2", done: 0, total: 2, fraction: 0)
+        XCTAssertEqual(engine.active.first?.title, "Moving 1 of 2")
+        model.moveMeter = nil
+        XCTAssertTrue(engine.active.isEmpty)
+        XCTAssertTrue(engine.results.isEmpty)
+    }
+
+    private func waitUntil(_ ready: @MainActor () -> Bool) async {
+        for _ in 0..<100 {
+            if ready() { return }
+            await Task.yield()
+        }
+        XCTFail("The task list did not reach the expected state.")
+    }
+}
+
+/// One signal for a queued task. `open` releases every waiter.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if opened {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func open() {
+        lock.lock()
+        opened = true
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+}

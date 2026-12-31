@@ -6,6 +6,7 @@ struct FolderFileDetails: View {
     @Bindable var model: EditorModel
     @State private var header = ReviewHeaderFacts(opened: false, lines: [])
     @State private var fileDateLine = ""
+    @State private var fileSizeLine = ""
     @AppStorage(FolderPanelStore.preview) private var previewCollapsed = false
     @AppStorage(FolderPanelStore.date) private var dateCollapsed = false
 
@@ -46,7 +47,11 @@ struct FolderFileDetails: View {
             } else {
                 pathLink(entry)
             }
-            line(model.sizeLabel(for: entry))
+            if entry.isDirectory {
+                line(model.sizeLabel(for: entry))
+            } else if !fileSizeLine.isEmpty {
+                line(fileSizeLine)
+            }
             if entry.isVideo {
                 line("Video")
             }
@@ -129,17 +134,21 @@ struct FolderFileDetails: View {
     private func showSelection() async {
         header = ReviewHeaderFacts(opened: false, lines: [])
         fileDateLine = ""
+        fileSizeLine = ""
         guard let entry else { return }
         let key = entry.id
         let url = entry.url
         let video = entry.isVideo
+        let file = !entry.isDirectory
         let facts = await Task.detached(priority: .userInitiated) {
             let header = video ? MovieHeaderFacts.read(url) : ReviewHeaderFacts.read(url)
-            return (header, FileDateFacts.line(for: url))
+            let size = file ? FileSizeFacts.line(for: url) : ""
+            return (header, FileDateFacts.line(for: url), size)
         }.value
         if model.selectedFolderKey == key {
             header = facts.0
             fileDateLine = facts.1
+            fileSizeLine = facts.2
         }
     }
 

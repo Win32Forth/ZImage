@@ -63,6 +63,16 @@ final class ReviewListTests: XCTestCase {
         XCTAssertEqual(recorder.requests.map(\.url?.path), ["/v1/assets", "/v1/assets/park/thumbnail"])
     }
 
+    func testFileSizeLineUsesDecimalMegabytes() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-bytes-\(UUID().uuidString).mov")
+        try Data(repeating: 1, count: 2_500_000).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(FileSizeFacts.line(for: url), "File size 2.5 MB")
+        let missing = url.deletingLastPathComponent().appendingPathComponent("missing-\(UUID().uuidString).mov")
+        XCTAssertEqual(FileSizeFacts.line(for: missing), "No file size is stored.")
+    }
+
     func testMovieHeaderReadsCreationDurationSizeAndCodec() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-movie-\(UUID().uuidString).mp4")
         try movieFixture().write(to: url)

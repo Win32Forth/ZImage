@@ -137,6 +137,32 @@ final class ProxyRendererTests: XCTestCase {
         XCTAssertLessThan(blue[2], 200)
     }
 
+    func testADarkRadianceFolderPreviewStaysVisible() throws {
+        let dark = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-\(UUID().uuidString).hdr")
+        try writeRadiance(width: 4, height: 4, red: 0.002, green: 0.0015, blue: 0.001, to: dark)
+        defer {
+            try? FileManager.default.removeItem(at: dark)
+            FolderPreviewCache.forgetJPEG(for: dark)
+        }
+        let facts = try MacCheckpoint.payloads(for: dark).facts
+        struct Body: Decodable { var thumbnail: String? }
+        let body = try JSONDecoder().decode(Body.self, from: facts)
+        let encoded = try XCTUnwrap(body.thumbnail)
+        let jpeg = try XCTUnwrap(Data(base64Encoded: encoded))
+        let stored = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(stored, 0, nil))
+        let pixel = try centerPixel(image)
+        XCTAssertGreaterThan(pixel[1], 40)
+
+        let folderJPEG = try FolderPreviewCache.ensureJPEG(for: dark)
+        let cached = try Data(contentsOf: folderJPEG)
+        let cacheSource = try XCTUnwrap(CGImageSourceCreateWithData(cached as CFData, nil))
+        let cachedImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(cacheSource, 0, nil))
+        let cachedPixel = try centerPixel(cachedImage)
+        XCTAssertGreaterThan(cachedPixel[1], 40)
+    }
+
     func testX3FAndPDFAreRejectedWithoutAProxy() throws {
         let x3f = FileManager.default.temporaryDirectory.appendingPathComponent("sample.x3f")
         try Data([0x46, 0x4F, 0x56, 0x62]).write(to: x3f)

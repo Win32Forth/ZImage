@@ -371,7 +371,12 @@ final class FolderBrowserTests: XCTestCase {
             open.appendingPathComponent("Album").path
         )
         XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: outside, folderName: "Album", subfolder: false))
-        XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "_Removed", subfolder: false))
+        XCTAssertEqual(
+            FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "_Removed", subfolder: true)?.path,
+            root.appendingPathComponent("_Removed").path
+        )
+        XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "_Duplicates", subfolder: false))
+        XCTAssertNil(FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "Album/_Removed", subfolder: false))
         XCTAssertEqual(
             FolderMove.diskDestination(root: root, openFolder: open, file: photo, folderName: "2010/2010-05-31", subfolder: false)?.path,
             root.appendingPathComponent("2010").appendingPathComponent("2010-05-31").path
@@ -441,6 +446,47 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: vacation.appendingPathComponent("Album").appendingPathComponent("b.jpg")), Data("b".utf8))
         XCTAssertEqual(model.folderTreeRevision, 2)
         XCTAssertEqual(model.folderTreeParents.map { FolderEntry.cacheKey(for: $0) }, [FolderEntry.cacheKey(for: vacation)])
+    }
+
+    @MainActor
+    func testDiskAllPhotosMovesTheOpenFolderAndLeavesIt() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-disk-all-\(UUID().uuidString)", isDirectory: true)
+        let source = root.appendingPathComponent("bad-name", isDirectory: true)
+        let nested = source.appendingPathComponent("event", isDirectory: true)
+        let destination = root.appendingPathComponent("good-name", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let moving = source.appendingPathComponent("a.jpg")
+        let other = source.appendingPathComponent("b.jpg")
+        let clip = source.appendingPathComponent("clip.mov")
+        let inside = nested.appendingPathComponent("c.jpg")
+        try Data("moving".utf8).write(to: moving)
+        try Data("other".utf8).write(to: other)
+        try Data("clip".utf8).write(to: clip)
+        try Data("inside".utf8).write(to: inside)
+        try Data("kept".utf8).write(to: destination.appendingPathComponent("a.jpg"))
+        try Data("junk".utf8).write(to: source.appendingPathComponent("Thumbs.db"))
+        let model = EditorModel()
+        model.browseRoot = root
+        model.folderURL = source
+        let shown = FolderEntry(url: moving, name: "a.jpg", isDirectory: false)
+        model.folderEntries = [shown]
+        model.folderListingReady = true
+        model.moveAllFolderFiles(to: "good-name", subfolder: false)
+        try await waitUntil { model.folderRotateNote == "Moved 3 files to good-name." }
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a.jpg")), Data("kept".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a-2.jpg")), Data("moving".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("b.jpg")), Data("other".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("clip.mov")), Data("clip".utf8))
+        XCTAssertEqual(try Data(contentsOf: inside), Data("inside".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("Thumbs.db")), Data("junk".utf8))
+        XCTAssertFalse(model.folderEntries.contains { $0.name == "a.jpg" })
+        XCTAssertTrue(model.folderListingReady)
+        XCTAssertFalse(model.folderRotateBusy)
+        XCTAssertNil(model.moveMeter)
     }
 
     @MainActor

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 
@@ -50,6 +51,28 @@ nonisolated enum X3FSensor {
             jpegByteCount: 0,
             bytesRead: 0
         )
+    }
+
+    /// The converter's full TIFF as a picture. Flatten uses this. The editor proxy is a scaled copy.
+    /// Nil when the converter is missing, the file is under 64 KB, or the converter rejects the file.
+    static func developedImage(url: URL) -> CIImage? {
+        guard let tool = converterURL() else { return nil }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+        guard UInt64(values?.fileSize ?? 0) >= minimumBytes else { return nil }
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimager-x3f-\(UUID().uuidString).tif")
+        defer { try? FileManager.default.removeItem(at: output) }
+        guard convert(tool: tool, input: url, output: output) else { return nil }
+        let options = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(output as CFURL, options),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else {
+            return nil
+        }
+        guard image.width >= 1, image.height >= 1 else { return nil }
+        return CIImage(cgImage: image)
     }
 
     /// `ZIMAGER_X3F` selects the converter. An empty or missing path disables sensor decode.

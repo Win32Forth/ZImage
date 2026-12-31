@@ -22,14 +22,16 @@ nonisolated enum MacCheckpoint {
         guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw MacCheckpointError.unreadable
         }
+        let uti = (CGImageSourceGetType(source) as String?) ?? ""
+        let shown = ProxyRenderer.displayReferred(thumb, uti: uti) ?? thumb
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let width = integer(props?[kCGImagePropertyPixelWidth]) ?? thumb.width
-        let height = integer(props?[kCGImagePropertyPixelHeight]) ?? thumb.height
+        let width = integer(props?[kCGImagePropertyPixelWidth]) ?? shown.width
+        let height = integer(props?[kCGImagePropertyPixelHeight]) ?? shown.height
         let facts = factsBody(
-            dhash: differenceHash(thumb),
+            dhash: differenceHash(shown),
             width: width,
             height: height,
-            thumbnail: jpegData(previewJPEG(thumb)),
+            thumbnail: jpegData(previewJPEG(shown)),
             captureTime: captureTime(props)
         )
         let detail = detailBody(

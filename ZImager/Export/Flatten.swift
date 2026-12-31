@@ -300,7 +300,7 @@ nonisolated enum FlattenWriter {
     static func bitDepth(of url: URL) -> Int {
         let ext = url.pathExtension.lowercased()
         let uti = UTType(filenameExtension: ext)?.identifier ?? "public.data"
-        if ProxyRenderer.isCameraRAW(fileExtension: ext, uti: uti) {
+        if ProxyRenderer.isCameraRAW(fileExtension: ext, uti: uti) || ext == "x3f" {
             return 16
         }
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -333,6 +333,9 @@ nonisolated enum FlattenWriter {
     ) throws -> Product {
         try InpaintPipeline.validateForExport(state)
         progress(heading, 0, 0, nil)
+        if pixels.pathExtension.lowercased() == "x3f" {
+            progress("Developing the X3F.", 0, 0, nil)
+        }
         let image = try fullImage(pixels)
         let depth: Int
         if let forcedDepth, forcedDepth == 8 || forcedDepth == 16 {
@@ -478,6 +481,15 @@ nonisolated enum FlattenWriter {
                 throw FlattenError.cannotRead(name)
             }
             return output
+        }
+        if ext == "x3f" {
+            if let developed = X3FSensor.developedImage(url: url) {
+                return developed
+            }
+            if let preview = try? X3FPreview.open(url: url).proxy.image {
+                return CIImage(cgImage: preview)
+            }
+            throw FlattenError.cannotRead(name)
         }
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else {

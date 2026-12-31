@@ -9,6 +9,7 @@ struct DateInspector: View {
     @State private var captureText = ""
     @State private var header = ReviewHeaderFacts(opened: false, lines: [])
     @State private var fileDateLine = ""
+    @State private var fileSizeLine = ""
     /// The file double-click opens, captured when this photo's location is about to be shown.
     @State private var locatedPath: String?
     @State private var confirmsOrganize = false
@@ -136,6 +137,9 @@ struct DateInspector: View {
             if !fileDateLine.isEmpty {
                 inspectorLine(fileDateLine)
             }
+            if !fileSizeLine.isEmpty {
+                inspectorLine(fileSizeLine)
+            }
             if header.opened && !header.hasDate && !selectedIsVideo {
                 inspectorLine("No DateTimeOriginal, DateTimeDigitized, or DateTime tag was in the file header.")
             }
@@ -218,24 +222,39 @@ struct DateInspector: View {
     private func showSelection() async {
         header = ReviewHeaderFacts(opened: false, lines: [])
         fileDateLine = ""
+        fileSizeLine = ""
         locatedPath = nil
         let uid = browser.selectedUID
-        if let asset = selectedAsset {
-            locatedPath = browser.locatedRelative(for: asset)
-        }
         captureText = ReviewCatalogFacts.editableDate(selectedAsset?.captureTime)
         await browser.ensurePreview(for: uid)
-        guard let uid, browser.selectedUID == uid, let asset = selectedAsset, let url = browser.readableFileURL(for: asset) else {
-            return
-        }
+        guard let uid, browser.selectedUID == uid, let asset = selectedAsset else { return }
+        let stored = asset.relPath
+        let root = browser.libraryRoot
         let video = selectedIsVideo
         let facts = await Task.detached(priority: .userInitiated) {
+            let resolved: String? = {
+                guard let stored else { return nil }
+                let chosen = FolderLocate.resolve(stored: stored, root: root)
+                guard FolderLocate.regularFile(root: root, relative: chosen) else { return nil }
+                return chosen
+            }()
+            guard let resolved else {
+                return (
+                    ReviewHeaderFacts(opened: false, lines: []),
+                    "",
+                    "No file size is stored.",
+                    Optional<String>.none
+                )
+            }
+            let url = root.appending(path: resolved)
             let header = video ? MovieHeaderFacts.read(url) : ReviewHeaderFacts.read(url)
-            return (header, FileDateFacts.line(for: url))
+            return (header, FileDateFacts.line(for: url), FileSizeFacts.line(for: url), Optional(resolved))
         }.value
         if browser.selectedUID == uid {
+            locatedPath = facts.3
             header = facts.0
             fileDateLine = facts.1
+            fileSizeLine = facts.2
         }
     }
 
@@ -298,6 +317,13 @@ struct MoveFolderPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .disabled(browser.moveOpenFolder)
                     .accessibilityIdentifier("Sub-folder of this folder")
+                Toggle("All Photos from folder", isOn: $browser.moveAllFromFolder)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("All Photos from folder")
+                    .help("Moves every photo and video in this folder into the folder you type. Later pages are included. Subfolders stay. This folder stays. A matching file name gets -2.")
                 HStack(spacing: 12) {
                     Toggle("Move current folder", isOn: $browser.moveOpenFolder)
                         .accessibilityIdentifier("Move current folder")
@@ -311,14 +337,23 @@ struct MoveFolderPanel: View {
                 .font(.system(size: 13))
                 .foregroundStyle(ChromePalette.ink)
                 .onChange(of: browser.moveOpenFolder) { _, on in
-                    if on { browser.moveSubfolder = false }
+                    if on {
+                        browser.moveSubfolder = false
+                        browser.moveAllFromFolder = false
+                    }
                     if !on { browser.mergeOpenFolder = false }
+                }
+                .onChange(of: browser.moveAllFromFolder) { _, on in
+                    if on {
+                        browser.moveOpenFolder = false
+                        browser.mergeOpenFolder = false
+                    }
                 }
                 Button("Move to Folder") {
                     move()
                 }
                 .disabled(browser.moveFolderText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || (!browser.moveOpenFolder && browser.moveTargets().isEmpty)
+                    || (!browser.moveOpenFolder && !browser.moveAllFromFolder && browser.moveTargets().isEmpty)
                     || browser.moveBusy
                     || browser.dateBusy
                     || browser.organizeBusy
@@ -326,6 +361,18 @@ struct MoveFolderPanel: View {
                     || browser.cleanBusy
                     || browser.mergeBusy)
                 .accessibilityIdentifier("Move to Folder")
+                Button("Remove selected") {
+                    Task { await browser.moveSelected(to: "_Removed") }
+                }
+                .disabled(browser.moveTargets().isEmpty
+                    || browser.moveBusy
+                    || browser.dateBusy
+                    || browser.organizeBusy
+                    || browser.removalBusy
+                    || browser.cleanBusy
+                    || browser.mergeBusy)
+                .accessibilityIdentifier("Remove selected")
+                .help("Moves the selected files into Photos/_Removed. This is the same move as Move to Folder.")
             }
         }
         .padding(16)
@@ -342,6 +389,10 @@ struct MoveFolderPanel: View {
             return
         }
         let nested = browser.moveSubfolder
+        if browser.moveAllFromFolder {
+            Task { await browser.moveAllPhotos(to: typed, subfolder: nested) }
+            return
+        }
         Task { await browser.moveSelected(to: typed, subfolder: nested) }
     }
 }
@@ -351,6 +402,7 @@ struct DiskMoveFolderPanel: View {
     @Bindable var model: EditorModel
     @State private var folderText = ""
     @State private var subfolder = false
+    @State private var allPhotos = false
     @AppStorage(FolderPanelStore.move) private var collapsed = false
 
     var body: some View {
@@ -372,16 +424,33 @@ struct DiskMoveFolderPanel: View {
                     .foregroundStyle(ChromePalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("Sub-folder of this folder")
+                Toggle("All Photos from folder", isOn: $allPhotos)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("All Photos from folder")
+                    .help("Moves every photo and video in this folder into the folder you type. Subfolders stay. This folder stays. A matching file name gets -2.")
                 Button("Move to Folder") {
                     move()
                 }
                 .disabled(folderText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || model.diskMoveTargets().isEmpty
+                    || (!allPhotos && model.diskMoveTargets().isEmpty)
                     || model.folderRotateBusy
                     || model.exportBusy
                     || model.mergePreviewBusy
                     || model.showsDiskMergePreview)
                 .accessibilityIdentifier("Move to Folder")
+                Button("Remove selected") {
+                    model.moveSelectedFolderFiles(to: "_Removed", subfolder: false)
+                }
+                .disabled(model.diskMoveTargets().isEmpty
+                    || model.folderRotateBusy
+                    || model.exportBusy
+                    || model.mergePreviewBusy
+                    || model.showsDiskMergePreview)
+                .accessibilityIdentifier("Remove selected")
+                .help("Moves the selected files into _Removed under the folder you opened. This is the same move as Move to Folder.")
             }
         }
         .padding(16)
@@ -391,6 +460,10 @@ struct DiskMoveFolderPanel: View {
     }
 
     private func move() {
+        if allPhotos {
+            model.moveAllFolderFiles(to: folderText, subfolder: subfolder)
+            return
+        }
         model.moveSelectedFolderFiles(to: folderText, subfolder: subfolder)
     }
 }
@@ -707,6 +780,15 @@ enum FileDateFacts {
         let stamp = FolderOrganize.fileStamp(date)
         guard !stamp.isEmpty else { return "No file date is stored." }
         return "File date \(stamp)"
+    }
+}
+
+enum FileSizeFacts {
+    /// Decimal megabytes, the same unit as the folder menu. A photo and a video use this line.
+    static func line(for url: URL) -> String {
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        guard let bytes, bytes >= 0 else { return "No file size is stored." }
+        return "File size \(LibraryItemMenu.sizeLabel(bytes: bytes))"
     }
 }
 

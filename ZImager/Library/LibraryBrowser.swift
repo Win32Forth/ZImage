@@ -627,12 +627,14 @@ enum FolderMove {
         }
         guard !parts.isEmpty else { return nil }
         if parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) { return nil }
-        let reserved: Set<String> = ["_Removed", "_Duplicates", "_Review"]
+        let reserved: Set<String> = ["_Duplicates", "_Review"]
         if parts.contains(where: { reserved.contains($0) }) { return nil }
         if parts[0].caseInsensitiveCompare(DisplayFolder.root) == .orderedSame {
             parts.removeFirst()
         }
         guard !parts.isEmpty else { return nil }
+        // Photos/_Removed is the shelf. A longer path that uses that name is still refused.
+        if parts.contains("_Removed"), parts != ["_Removed"] { return nil }
         return parts.joined(separator: "/")
     }
 
@@ -651,6 +653,13 @@ enum FolderMove {
         let fileKey = FolderEntry.cacheKey(for: file)
         guard openKey == rootKey || openKey.hasPrefix(rootKey + "/") else { return nil }
         guard fileKey.hasPrefix(openKey + "/") else { return nil }
+        // _Removed is the shelf under the opened root. The subfolder box does not nest it.
+        if name == "_Removed" {
+            let shelf = root.appendingPathComponent("_Removed", isDirectory: true)
+            let shelfKey = FolderEntry.cacheKey(for: shelf)
+            guard shelfKey == rootKey || shelfKey.hasPrefix(rootKey + "/") else { return nil }
+            return shelf
+        }
         let base = subfolder ? openFolder : root
         var dest = base
         for part in name.split(separator: "/").map(String.init) {
@@ -702,6 +711,10 @@ enum FolderMove {
               fileParts.allSatisfy({ $0 != "." && $0 != ".." }) else { return nil }
         let openParts = displayFolder.split(separator: "/").map(String.init)
         guard openParts.first == "Photos", openParts.allSatisfy({ $0 != "." && $0 != ".." }) else { return nil }
+        // The shelf is Photos/_Removed. The subfolder box does not create another folder of that name.
+        if name == "_Removed" {
+            return "Photos/_Removed"
+        }
         if subfolder {
             return displayFolder + "/" + name
         }
@@ -867,20 +880,29 @@ final class LibraryBrowser {
     private(set) var organizeBusy = false
     /// Set by Stop. The photo already being read or moved finishes. The next one stays.
     private var organizeStop = false
-    /// The Organize bar. Nil hides it.
-    private(set) var organizeMeter: TouchupMeter?
+    /// The Organize bar. The Status panel reads it. Nil hides that task.
+    @ObservationIgnored private var organizeWork: UUID?
+    private(set) var organizeMeter: TouchupMeter? {
+        didSet { organizeWork = WorkEngine.shared.reflect(existing: organizeWork, meter: organizeMeter, lane: .file, priority: .user) }
+    }
     /// True while a page of thumbnails is being indexed. Stop stays off while the loop is waiting.
     private(set) var indexBusy = false
     /// Set by Stop. The thumbnail already being read finishes.
     private var indexStop = false
-    /// The index bar. Nil hides it.
-    private(set) var indexMeter: TouchupMeter?
+    /// The index bar. Nil hides it. The task leaves no result. Indexing keeps going.
+    @ObservationIgnored private var indexWork: UUID?
+    private(set) var indexMeter: TouchupMeter? {
+        didSet { indexWork = WorkEngine.shared.reflect(existing: indexWork, meter: indexMeter, lane: .file, priority: .background) }
+    }
     /// Text in the content field. Search reads what is in the photo.
     var contentQuery = ""
     /// Replaces the photo grid while set, including an empty list.
     private(set) var contentHits: [LibraryAsset]?
     /// True while a content search is waiting on the helper. The index bar becomes indeterminate.
-    private(set) var contentSearchBusy = false
+    @ObservationIgnored private var searchWork: UUID?
+    private(set) var contentSearchBusy = false {
+        didSet { syncSearchWork() }
+    }
     /// Names from this Mac that match the text in the search field.
     private(set) var contentSuggestions: [String] = []
     /// One refresh is skipped after a click, so the chosen name does not open the list again.
@@ -910,12 +932,17 @@ final class LibraryBrowser {
     var moveOpenFolder = false
     /// Merges into an existing folder of the same name. Kept with the check above.
     var mergeOpenFolder = false
+    /// Moves every photo and video in the open folder. The folder stays where it is.
+    var moveAllFromFolder = false
     /// Creates the typed folder inside the one on screen.
     var moveSubfolder = false
     /// True while the merged TIFF is being written. The preview does not set this.
     private(set) var mergeBusy = false
     /// True while Build previews is storing previews for the folder on screen.
-    private(set) var folderPreviewBuildBusy = false
+    @ObservationIgnored private var previewBuildWork: UUID?
+    private(set) var folderPreviewBuildBusy = false {
+        didSet { syncPreviewBuildWork() }
+    }
     /// Mirror files on this page whose bytes are not on the main server.
     var mirrorMissing: Set<String> = []
     /// True while the main library is being copied onto the mirror, or a photo is being recovered.
@@ -947,7 +974,9 @@ final class LibraryBrowser {
     /// The photo a switch just selected.
     private(set) var switchScrollUID: String?
     /// The line under Build. Nil until the button has been used.
-    private(set) var folderPreviewBuildNote: String?
+    private(set) var folderPreviewBuildNote: String? {
+        didSet { syncPreviewBuildWork() }
+    }
     /// The folder list that owns the build. A newer list leaves this pass.
     @ObservationIgnored private var previewBuildKey: String?
     /// Bumped after Move to Folder writes a directory, so the folder tree rereads that parent.
@@ -955,9 +984,16 @@ final class LibraryBrowser {
     /// Parents whose child lists are stale. Empty until a move lands files in a directory.
     private(set) var folderTreeParents: [String] = []
     /// The folder walk bar. Nil hides it.
-    private(set) var rescanMeter: TouchupMeter?
+    @ObservationIgnored private var rescanWork: UUID?
+    private(set) var rescanMeter: TouchupMeter? {
+        didSet { rescanWork = WorkEngine.shared.reflect(existing: rescanWork, meter: rescanMeter, lane: .catalog, priority: .background) }
+    }
+    @ObservationIgnored private var moveWork: UUID?
+    @ObservationIgnored private var catalogWork: UUID?
     /// Move to Folder. File moves fill the bar. Catalog recording uses the same bar with its own title.
-    private(set) var moveMeter: TouchupMeter?
+    private(set) var moveMeter: TouchupMeter? {
+        didSet { moveWork = WorkEngine.shared.reflect(existing: moveWork, meter: moveMeter, lane: .file, priority: .user) }
+    }
     private var rescanGeneration = 0
     private(set) var rows: [LibraryAsset] = []
     private(set) var reviewRows: [LibraryAsset] = []
@@ -2330,6 +2366,82 @@ final class LibraryBrowser {
     }
 
     /// Selected files in the folder on screen. One selected row is enough.
+    private func syncSearchWork() {
+        if contentSearchBusy {
+            if let searchWork { WorkEngine.shared.drop(searchWork) }
+            searchWork = WorkEngine.shared.begin(
+                title: "Searching this folder",
+                detail: "Searching this folder",
+                lane: .catalog,
+                priority: .user
+            )
+            return
+        }
+        guard let id = searchWork else { return }
+        searchWork = nil
+        guard let notice, !notice.isEmpty else {
+            WorkEngine.shared.drop(id)
+            return
+        }
+        let known = notice == ContentIndexCopy.noMatch
+            || notice == ContentIndexCopy.noLabels
+            || notice == ContentIndexCopy.labelMiss
+            || notice == ContentIndexCopy.helperUpdate
+            || notice == ContentIndexCopy.searchFailed
+        guard known else {
+            WorkEngine.shared.drop(id)
+            return
+        }
+        if notice == ContentIndexCopy.noMatch {
+            WorkEngine.shared.finish(id, message: notice)
+        } else {
+            WorkEngine.shared.fail(id, message: notice)
+        }
+    }
+
+    private func syncPreviewBuildWork() {
+        let note = folderPreviewBuildNote
+        let active = folderPreviewBuildBusy || note?.hasPrefix("Building previews.") == true
+        previewBuildWork = WorkEngine.shared.syncNote(
+            existing: previewBuildWork,
+            title: "Build previews",
+            note: note,
+            active: active,
+            lane: .file,
+            priority: .background
+        )
+    }
+
+    private func showCatalog(step: Int, pages: Int) {
+        let done = max(0, step - 1)
+        let meter = TouchupMeter(
+            title: "Recording the move in the catalog.",
+            done: done,
+            total: pages,
+            fraction: pages == 0 ? nil : Double(done) / Double(pages)
+        )
+        catalogWork = WorkEngine.shared.reflect(
+            existing: catalogWork,
+            meter: meter,
+            lane: .catalog,
+            priority: .background
+        )
+    }
+
+    private func endCatalog(message: String?, failed: Bool) {
+        guard let id = catalogWork else { return }
+        catalogWork = nil
+        guard let message, !message.isEmpty else {
+            WorkEngine.shared.drop(id)
+            return
+        }
+        if failed {
+            WorkEngine.shared.fail(id, message: message)
+        } else {
+            WorkEngine.shared.finish(id, message: message)
+        }
+    }
+
     func moveTargets() -> [LibraryAsset] {
         var chosen = listedAssets.filter { selectedUIDs.contains($0.uid) }
         if chosen.isEmpty, let selectedUID, let one = listedAssets.first(where: { $0.uid == selectedUID }) {
@@ -2370,6 +2482,75 @@ final class LibraryBrowser {
             notice = "Those files are not in this folder."
             return
         }
+        await moveFiles(items, name: name, extraStayed: assets.count - items.count)
+    }
+
+    /// Moves every photo and video sitting in the open folder. Later pages are included.
+    /// A subfolder stays where it is. The open folder stays where it is.
+    /// A matching file name in the destination gets -2. The catalog records the paths that moved.
+    func moveAllPhotos(to typed: String, subfolder: Bool = false) async {
+        guard !isMirror else { return }
+        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy else { return }
+        guard let folder = DisplayFolder.canonical(displayFolder), folder != DisplayFolder.root else {
+            notice = "Open the folder whose photos should move."
+            return
+        }
+        guard let name = FolderMove.folderName(typed) else {
+            notice = "Type a folder name."
+            return
+        }
+        moveBusy = true
+        notice = "Reading this folder."
+        moveMeter = TouchupMeter(title: "Reading this folder.", done: 0, total: 0, fraction: nil)
+        let root = libraryRoot
+        let listed = await Task.detached(priority: .userInitiated) {
+            FolderMediaScan.list(libraryRoot: root, folder: folder, name: nil)
+        }.value
+        guard let listed else {
+            moveBusy = false
+            moveMeter = nil
+            notice = "Could not read this folder."
+            WorkEngine.shared.record(title: "Move", message: notice ?? "", failed: true)
+            return
+        }
+        let assets = listed.stills + listed.videos
+        guard !assets.isEmpty else {
+            moveBusy = false
+            moveMeter = nil
+            notice = "This folder has no photos to move."
+            WorkEngine.shared.record(title: "Move", message: notice ?? "", failed: false)
+            return
+        }
+        var items: [(sourceRel: String, destDir: String)] = []
+        for asset in assets {
+            guard let rel = asset.relPath,
+                  let dir = FolderMove.directory(
+                    displayFolder: folder,
+                    fileRelPath: rel,
+                    folderName: name,
+                    subfolder: subfolder
+                  ) else {
+                continue
+            }
+            items.append((rel, dir))
+        }
+        guard !items.isEmpty else {
+            moveBusy = false
+            moveMeter = nil
+            notice = "Those files are not in this folder."
+            WorkEngine.shared.record(title: "Move", message: notice ?? "", failed: true)
+            return
+        }
+        await moveFiles(items, name: name, extraStayed: assets.count - items.count)
+    }
+
+    /// Moves these library files, takes them off the grid, and asks the catalog to record the paths.
+    /// The catalog write waits on the helper. The files are already in the destination before that wait starts.
+    private func moveFiles(
+        _ items: [(sourceRel: String, destDir: String)],
+        name: String,
+        extraStayed: Int
+    ) async {
         moveBusy = true
         let total = items.count
         var outcome = FolderMove.Outcome()
@@ -2402,7 +2583,7 @@ final class LibraryBrowser {
                 fraction: Double(index + 1) / Double(total)
             )
         }
-        outcome.stayed += assets.count - items.count
+        outcome.stayed += extraStayed
         moveBusy = false
         if outcome.moved > 0 {
             refreshFolderTree(for: outcome.directories)
@@ -2412,35 +2593,24 @@ final class LibraryBrowser {
         guard outcome.moved > 0 else {
             moveMeter = nil
             notice = done
+            WorkEngine.shared.record(title: "Move", message: done, failed: false)
             return
         }
         // The files are already in the new folder and off this grid.
         // The catalog records the path that left and the path that arrived. It does not read the folder again.
-        LibraryRelocation.remember(from: outcome.left, to: outcome.placed, root: libraryRoot)
-        LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
-        let pageCount = LibraryActivity.load(root: libraryRoot).count
-        notice = "Recording the move in the catalog."
-        if pageCount > 0 {
-            moveMeter = TouchupMeter(
-                title: "Recording the move in the catalog.",
-                done: 0,
-                total: pageCount,
-                fraction: 0
-            )
-        }
-        await Task.yield()
-        await drainActivities { step, pages in
-            self.notice = "Recording the move in the catalog."
-            self.moveMeter = TouchupMeter(
-                title: "Recording the move in the catalog.",
-                done: step - 1,
-                total: pages,
-                fraction: pages == 0 ? nil : Double(step - 1) / Double(pages)
-            )
-        }
         moveMeter = nil
+        let left = outcome.left
+        let placed = outcome.placed
+        await Task.detached(priority: .utility) {
+            LibraryRelocation.remember(from: left, to: placed, root: root)
+            LibraryActivity.enqueue(paths: left + placed, root: root)
+        }.value
+        notice = "Recording the move in the catalog."
+        await Task.yield()
+        await drainActivities(quietResult: true)
         let waiting = LibraryActivity.hasWork(root: libraryRoot)
         notice = waiting ? done + " The catalog will record this move when the rescan can write it." : done
+        WorkEngine.shared.record(title: "Move", message: notice ?? done, failed: false)
     }
 
     /// Writes the typed date on every selected file and moves each one into its date folder.
@@ -2458,12 +2628,37 @@ final class LibraryBrowser {
             return
         }
         dateBusy = true
-        defer { dateBusy = false }
+        let total = assets.count
+        let dateWork = WorkEngine.shared.begin(
+            title: "Set date",
+            detail: "Moving 0 of \(total) to its date folder.",
+            lane: .file,
+            priority: .user,
+            done: 0,
+            total: total,
+            fraction: total == 0 ? nil : 0
+        )
+        defer {
+            dateBusy = false
+            let line = notice ?? "The date was saved."
+            if line.contains("not saved") {
+                WorkEngine.shared.fail(dateWork, message: line)
+            } else {
+                WorkEngine.shared.finish(dateWork, message: line)
+            }
+        }
         var moved = 0
         var stayed = 0
-        let total = assets.count
         for (index, asset) in assets.enumerated() {
             notice = "Moving \(index + 1) of \(total) to its date folder."
+            WorkEngine.shared.update(
+                dateWork,
+                title: "Set date",
+                detail: notice ?? "",
+                done: index,
+                total: total,
+                fraction: total == 0 ? nil : Double(index) / Double(total)
+            )
             await Task.yield()
             do {
                 let reply = try await client.placeCaptureDate(uid: asset.uid, captureTime: wire)
@@ -2550,6 +2745,9 @@ final class LibraryBrowser {
             organizeBusy = false
             organizeStop = false
             organizeMeter = nil
+            if let notice, !notice.isEmpty {
+                WorkEngine.shared.record(title: "Organize", message: notice, failed: false)
+            }
         }
         if repeating {
             showOrganize(status: "Reading this folder", done: 0, total: 0)
@@ -3145,7 +3343,10 @@ final class LibraryBrowser {
             unique.append(path)
         }
         showOrganize(status: "Reading the next page", done: done, total: total)
-        LibraryActivity.enqueue(paths: unique, root: libraryRoot)
+        let root = libraryRoot
+        await Task.detached(priority: .utility) {
+            LibraryActivity.enqueue(paths: unique, root: root)
+        }.value
         resetFolderPages()
         await reload(media: "photo")
     }
@@ -3159,8 +3360,23 @@ final class LibraryBrowser {
             return
         }
         cleanBusy = true
-        defer { cleanBusy = false }
+        let cleanWork = WorkEngine.shared.begin(
+            title: "Clean",
+            detail: "Cleaning empty folders.",
+            lane: .file,
+            priority: .user
+        )
+        defer {
+            cleanBusy = false
+            let line = notice ?? "Clean finished."
+            if line.contains("could not") || line.contains("did not run") {
+                WorkEngine.shared.fail(cleanWork, message: line)
+            } else {
+                WorkEngine.shared.finish(cleanWork, message: line)
+            }
+        }
         notice = "Cleaning empty folders."
+        WorkEngine.shared.update(cleanWork, title: "Clean", detail: notice ?? "", done: 0, total: 0, fraction: nil)
         await Task.yield()
         let root = libraryRoot
         let outcome = await Task.detached(priority: .userInitiated) {
@@ -3192,7 +3408,21 @@ final class LibraryBrowser {
         guard !isMirror else { return }
         guard !cleanBusy, !removalBusy, !dateBusy, !organizeBusy, !moveBusy, !mergeBusy else { return }
         cleanBusy = true
-        defer { cleanBusy = false }
+        let cleanWork = WorkEngine.shared.begin(
+            title: "Clean",
+            detail: "Cleaning leftover records.",
+            lane: .catalog,
+            priority: .user
+        )
+        defer {
+            cleanBusy = false
+            let line = notice ?? "Clean finished."
+            if line.contains("did not run") || line.contains("waits until") {
+                WorkEngine.shared.fail(cleanWork, message: line)
+            } else {
+                WorkEngine.shared.finish(cleanWork, message: line)
+            }
+        }
         notice = "Cleaning leftover records."
         await Task.yield()
         do {
@@ -3222,14 +3452,24 @@ final class LibraryBrowser {
         guard !removalBusy, !rescanBusy, !dateBusy, !organizeBusy, !cleanBusy, !moveBusy, !mergeBusy else { return }
         removalBusy = true
         notice = "Deleting photos in Photos/_Removed."
+        let deleteWork = WorkEngine.shared.begin(
+            title: "Delete ALL",
+            detail: notice ?? "",
+            lane: .file,
+            priority: .user
+        )
         let root = libraryRoot
         let result = await Task.detached(priority: .userInitiated) {
             RemovedShelf.deleteContents(libraryRoot: root)
         }.value
         removalBusy = false
-        guard DisplayFolder.isRemovedShelf(displayFolder) else { return }
+        guard DisplayFolder.isRemovedShelf(displayFolder) else {
+            WorkEngine.shared.drop(deleteWork)
+            return
+        }
         if result.missing || (result.deleted == 0 && result.failed > 0) {
             notice = "Photos/_Removed could not be opened."
+            WorkEngine.shared.fail(deleteWork, message: notice ?? "")
             return
         }
         // The catalog page still on screen is the folder from before this delete.
@@ -3245,6 +3485,7 @@ final class LibraryBrowser {
         } else {
             notice = "Deleted \(result.deleted.formatted()) files from Photos/_Removed."
         }
+        WorkEngine.shared.finish(deleteWork, message: notice ?? "")
         rescanFolderInFull()
     }
 
@@ -3400,6 +3641,7 @@ final class LibraryBrowser {
         guard !organizeBusy, !organizeKeepsNotice else { return }
         let line = catalogued ? done : done + " The folder was not rescanned."
         notice = line
+        WorkEngine.shared.record(title: "Rescan", message: line, failed: !catalogued)
         // A cursor refresh of the page on screen misses files the scan just added, and keeps a page that lost files.
         resetFolderPages()
         await reload(media: "photo")
@@ -3542,7 +3784,11 @@ final class LibraryBrowser {
 
     /// Writes queued catalog pages. A running library scan takes each page at its next file.
     /// A second caller leaves the pages for the drain that is already in progress.
-    private func drainActivities(generation: Int? = nil, progress: ((Int, Int) -> Void)? = nil) async {
+    private func drainActivities(
+        generation: Int? = nil,
+        progress: ((Int, Int) -> Void)? = nil,
+        quietResult: Bool = false
+    ) async {
         let token = generation ?? activityGeneration
         activityDrainDepth += 1
         if activityDrainDepth > 1 {
@@ -3550,17 +3796,57 @@ final class LibraryBrowser {
             return
         }
         defer { activityDrainDepth -= 1 }
-        let pages = LibraryActivity.load(root: libraryRoot).count
-        var step = 0
-        while token == activityGeneration, !Task.isCancelled {
-            guard let page = LibraryActivity.load(root: libraryRoot).first else { return }
-            step += 1
-            progress?(step, pages)
-            let call = await client.startFolderPageRescan(prefix: page.prefix, paths: page.paths)
-            guard token == activityGeneration, !Task.isCancelled else { return }
-            guard case .status(let status) = call, status.applied, status.runState == "completed" else { return }
-            LibraryActivity.remove(paths: page.paths, root: libraryRoot)
+        let root = libraryRoot
+        let quiet = quietResult
+        var attempted = false
+        defer {
+            let waiting = LibraryActivity.hasWork(root: root)
+            if quiet || !attempted {
+                endCatalog(message: nil, failed: false)
+            } else if waiting {
+                endCatalog(message: "The catalog will record this move when the rescan can write it.", failed: true)
+            } else {
+                endCatalog(message: "Recorded the move in the catalog.", failed: false)
+            }
         }
+        let pages = await Task.detached(priority: .utility) {
+            LibraryRelocation.prepare(root: root)
+            return LibraryActivity.pageCount(root: root)
+        }.value
+        var step = 0
+        var sinceFlush = 0
+        while token == activityGeneration, !Task.isCancelled {
+            guard let page = await Task.detached(priority: .utility, operation: {
+                LibraryActivity.firstPage(root: root)
+            }).value else {
+                await Task.detached(priority: .utility) { LibraryActivity.flush(root: root) }.value
+                return
+            }
+            step += 1
+            showCatalog(step: step, pages: pages)
+            progress?(step, pages)
+            await Task.yield()
+            attempted = true
+            let call = await client.startFolderPageRescan(prefix: page.prefix, paths: page.paths)
+            guard token == activityGeneration, !Task.isCancelled else {
+                await Task.detached(priority: .utility) { LibraryActivity.flush(root: root) }.value
+                return
+            }
+            guard case .status(let status) = call, status.applied, status.runState == "completed" else {
+                await Task.detached(priority: .utility) { LibraryActivity.flush(root: root) }.value
+                return
+            }
+            let recorded = page.paths
+            await Task.detached(priority: .utility) {
+                LibraryActivity.remove(paths: recorded, root: root)
+            }.value
+            sinceFlush += 1
+            if sinceFlush >= 25 {
+                sinceFlush = 0
+                await Task.detached(priority: .utility) { LibraryActivity.flush(root: root) }.value
+            }
+        }
+        await Task.detached(priority: .utility) { LibraryActivity.flush(root: root) }.value
     }
 
     private func finishRescan(generation: Int, notice: String) {
@@ -3569,6 +3855,8 @@ final class LibraryBrowser {
         rescanBusy = false
         guard !organizeBusy, !organizeKeepsNotice else { return }
         self.notice = notice
+        let failed = notice.contains("not rescanned") || notice.contains("cannot")
+        WorkEngine.shared.record(title: "Rescan", message: notice, failed: failed)
     }
 
     func loadEvents() async {
@@ -4044,7 +4332,16 @@ final class LibraryBrowser {
     func removeFromLibrary(_ assets: [LibraryAsset]) async {
         guard !assets.isEmpty, !removalBusy, !dateBusy, !organizeBusy, !cleanBusy, !rescanBusy, !moveBusy, !mergeBusy else { return }
         removalBusy = true
-        defer { removalBusy = false }
+        let removalWork = WorkEngine.shared.begin(
+            title: "Remove from library",
+            detail: "Removing the selected files.",
+            lane: .catalog,
+            priority: .user
+        )
+        defer {
+            removalBusy = false
+            WorkEngine.shared.finish(removalWork, message: notice ?? "Remove from library finished.")
+        }
         var moved = 0
         var stayed = 0
         var mirrorParked = 0
@@ -4056,6 +4353,14 @@ final class LibraryBrowser {
         for (index, asset) in assets.enumerated() {
             let name = filename(for: asset)
             notice = RemovalCopy.progress(index: index + 1, total: total, name: name)
+            WorkEngine.shared.update(
+                removalWork,
+                title: "Remove from library",
+                detail: notice ?? "",
+                done: index,
+                total: total,
+                fraction: total == 0 ? nil : Double(index) / Double(total)
+            )
             await Task.yield()
             var copying = false
             do {
@@ -4247,8 +4552,8 @@ final class LibraryBrowser {
     /// How many photographs are reduced at once. Each reduction runs off the main thread.
     private static let previewWorkers = 4
 
-    /// Stores a preview for each still in the open folder that does not already have one.
-    /// A photo with a stored thumbnail is left as it is. Videos are left out.
+    /// Stores a preview for each openable picture in the open folder that does not already have one.
+    /// A photo with a stored thumbnail is left as it is. Videos and PDF files are left out.
     /// A name filter is refused. The sensor converter is not run.
     func buildMissingFolderPreviews() async {
         guard !folderPreviewBuildBusy else { return }
@@ -4279,7 +4584,7 @@ final class LibraryBrowser {
             folderPreviewBuildNote = nil
             return
         }
-        let stills = stillPages.flatMap { $0 }.filter { isStill($0) }
+        let stills = stillPages.flatMap { $0 }.filter { wantsPreview($0) }
         let missing = stills.filter { lacksStoredPreview($0) }
         if missing.isEmpty {
             folderPreviewBuildNote = FolderPreviewBuild.finished(photos: stills.count, built: 0, missed: 0)
@@ -4313,7 +4618,7 @@ final class LibraryBrowser {
     }
 
     private func lacksStoredPreview(_ asset: LibraryAsset) -> Bool {
-        guard isStill(asset) else { return false }
+        guard wantsPreview(asset) else { return false }
         if asset.thumbRel != nil { return false }
         if editedJPEG[asset.uid] != nil { return false }
         if cells[asset.uid]?.imageData != nil { return false }
@@ -4505,7 +4810,7 @@ final class LibraryBrowser {
     /// The first still on this page that still needs a preview, stopping at 2,000 photos.
     private func nextVisiblePreview() -> LibraryAsset? {
         var seen = 0
-        for asset in rows where isStill(asset) {
+        for asset in rows where wantsPreview(asset) {
             if seen >= FolderScanLimit.cap { return nil }
             seen += 1
             if needsVisiblePreview(asset) { return asset }
@@ -4527,7 +4832,7 @@ final class LibraryBrowser {
     private func needsVisiblePreview(_ asset: LibraryAsset) -> Bool {
         if previewTried.contains(asset.uid) { return false }
         if cells[asset.uid]?.imageData != nil { return false }
-        return isStill(asset) && asset.thumbRel == nil && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
+        return wantsPreview(asset) && asset.thumbRel == nil && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
     }
 
     /// Scores one `needs_mac` still. A 404 is ignored. Each uid is tried once this session.
@@ -5054,7 +5359,12 @@ final class LibraryBrowser {
                 notice = done
                 return
             }
-            LibraryActivity.enqueue(paths: outcome.left + outcome.placed, root: libraryRoot)
+            let left = outcome.left
+            let placed = outcome.placed
+            await Task.detached(priority: .utility) {
+                LibraryRelocation.remember(from: left, to: placed, root: root)
+                LibraryActivity.enqueue(paths: left + placed, root: root)
+            }.value
             await drainActivities()
             let waiting = LibraryActivity.hasWork(root: libraryRoot)
             let line = waiting ? done + " The catalog will record this move when the rescan can write it." : done
@@ -5512,8 +5822,7 @@ final class LibraryBrowser {
         let ext = asset.ext?.lowercased() ?? ""
         if media == "pdf" || ext == "pdf" { return true }
         if media == "image" || media == "raw" { return true }
-        if ext == "hdr" || ext == "exr" { return true }
-        return false
+        return Self.openableImageExtension(ext)
     }
 
     func isVideo(_ asset: LibraryAsset) -> Bool {
@@ -5531,7 +5840,7 @@ final class LibraryBrowser {
     /// `unknown` is a row the helper is allowed to try again.
     var awaitsPreviews: Bool {
         rows.contains { asset in
-            isStill(asset)
+            wantsPreview(asset)
                 && asset.thumbRel == nil
                 && cells[asset.uid]?.imageData == nil
                 && (asset.decodeSupport == nil || asset.decodeSupport == "unknown")
@@ -5546,7 +5855,7 @@ final class LibraryBrowser {
         }
         var done = 0
         var total = 0
-        for asset in rows where isStill(asset) {
+        for asset in rows where wantsPreview(asset) {
             if total >= FolderScanLimit.cap { break }
             total += 1
             if cells[asset.uid]?.imageData != nil {
@@ -5568,7 +5877,7 @@ final class LibraryBrowser {
             return "Reduced previews are still being written. These squares fill in as each one is stored."
         }
         if rows.contains(where: {
-            isStill($0) && $0.thumbRel == nil && cells[$0.uid]?.imageData == nil && $0.decodeSupport != nil
+            wantsPreview($0) && $0.thumbRel == nil && cells[$0.uid]?.imageData == nil && $0.decodeSupport != nil
         }) {
             return "Some photos are over 32 million pixels or could not be reduced. Those squares stay empty."
         }
@@ -5577,7 +5886,7 @@ final class LibraryBrowser {
 
     func cellBadge(for asset: LibraryAsset) -> String? {
         if isVideo(asset) { return "Video" }
-        if isStill(asset), asset.thumbRel == nil, let support = asset.decodeSupport, support != "unknown" {
+        if wantsPreview(asset), asset.thumbRel == nil, let support = asset.decodeSupport, support != "unknown" {
             return "No preview"
         }
         return nil
@@ -5586,6 +5895,24 @@ final class LibraryBrowser {
     private func isStill(_ asset: LibraryAsset) -> Bool {
         let media = asset.mediaClass?.lowercased() ?? ""
         return media == "image" || media == "raw"
+    }
+
+    /// JPEG, TIFF, HEIC, camera raw, PICT, PSD, Radiance, OpenEXR, and X3F.
+    /// PDF and video stay out. The catalog may still call these `other`.
+    static func openableImageExtension(_ ext: String) -> Bool {
+        let ext = ext.lowercased()
+        if ext.isEmpty || ext == "pdf" { return false }
+        if FolderListing.stillExtensions.contains(ext) { return true }
+        return ProxyRenderer.rawExtensions.contains(ext)
+    }
+
+    /// A picture the editor can open, including one the catalog did not mark as a photo.
+    private func wantsPreview(_ asset: LibraryAsset) -> Bool {
+        if isVideo(asset) { return false }
+        let ext = asset.ext?.lowercased() ?? ""
+        if ext == "pdf" { return false }
+        if isStill(asset) { return true }
+        return Self.openableImageExtension(ext)
     }
 
     private func rememberEditedFile(for asset: LibraryAsset) {
@@ -5682,7 +6009,7 @@ final class LibraryBrowser {
                 placeholder: true
             )
         }
-        let stills = pending.filter { isStill($0) }
+        let stills = pending.filter { wantsPreview($0) }
         var index = 0
         while index < stills.count {
             if Task.isCancelled || folderListKey != key || folderListToken != token { break }
@@ -5790,7 +6117,7 @@ final class LibraryBrowser {
     private func cachedThumbnails(for assets: [LibraryAsset]) async -> [String: Data] {
         let root = libraryRoot
         let jobs: [(uid: String, relative: String)] = assets.compactMap { asset in
-            guard isStill(asset) else { return nil }
+            guard wantsPreview(asset) else { return nil }
             let relative = MirrorCopy.thumbRelative(uid: asset.uid)
             guard !relative.isEmpty else { return nil }
             return (asset.uid, relative)

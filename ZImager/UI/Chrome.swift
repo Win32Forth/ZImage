@@ -29,9 +29,14 @@ final class EditorModel {
     var folderRotateBusy = false
     var folderRotateNote: String?
     /// True while Build previews is writing JPEGs for the folder on screen.
-    var folderPreviewBuildBusy = false
+    @ObservationIgnored private var previewBuildWork: UUID?
+    var folderPreviewBuildBusy = false {
+        didSet { syncPreviewBuildWork() }
+    }
     /// The line under Build. Nil until the button has been used.
-    var folderPreviewBuildNote: String?
+    var folderPreviewBuildNote: String? {
+        didSet { syncPreviewBuildWork() }
+    }
     @ObservationIgnored private var folderPreviewBuildGeneration = 0
     /// Bumped after a Disk move or rename changes a folder, so the left tree rereads its parent.
     var folderTreeRevision = 0
@@ -79,9 +84,15 @@ final class EditorModel {
     private var mergePreviewRendering = false
     var folderListingReady = false
     /// Bar above the disk folder grid. Nil when the page on screen has its previews.
-    var folderPreviewMeter: TouchupMeter?
+    @ObservationIgnored private var folderPreviewWork: UUID?
+    var folderPreviewMeter: TouchupMeter? {
+        didSet { folderPreviewWork = WorkEngine.shared.reflect(existing: folderPreviewWork, meter: folderPreviewMeter, lane: .file, priority: .background) }
+    }
     /// Move to Folder on Disk. Nil when a move is not running.
-    var moveMeter: TouchupMeter?
+    @ObservationIgnored private var moveWork: UUID?
+    var moveMeter: TouchupMeter? {
+        didSet { moveWork = WorkEngine.shared.reflect(existing: moveWork, meter: moveMeter, lane: .file, priority: .user) }
+    }
     /// Words on that bar. "Reading this folder." while the names load, then "Reading previews. N of M."
     var folderPreviewProgress: String?
     var folderMessage: String?
@@ -252,7 +263,10 @@ final class EditorModel {
     @ObservationIgnored
     private var touchupReplayAgain = false
     /// The bar across the photograph while saved repairs are being rebuilt. Nil when that work is idle.
-    var touchupMeter: TouchupMeter?
+    @ObservationIgnored private var touchupWork: UUID?
+    var touchupMeter: TouchupMeter? {
+        didSet { touchupWork = WorkEngine.shared.reflect(existing: touchupWork, meter: touchupMeter, lane: .window, priority: .user, keepResult: true) }
+    }
     /// True while Flatten or Duplicate is rendering the full-size TIFF.
     var flattenBusy = false
     /// True while Edit Copy In is writing the TIFF copy, or storing the other application's picture onto that copy.
@@ -823,6 +837,52 @@ final class EditorModel {
     /// Moves the selection into the named folder. Unchecked creates it under the opened root.
     /// A path such as `2010/2010-05-31` is created there too. Checked creates it inside the folder on screen.
     func moveSelectedFolderFiles(to typed: String, subfolder: Bool) {
+        startDiskMove(entries: diskMoveTargets(), to: typed, subfolder: subfolder, emptyNote: "Select a file to move.")
+    }
+
+    /// Moves every photo and video in the open folder. Subfolders stay. The folder stays.
+    /// A matching file name gets -2. The grid drops the files that left. The directory is not listed again.
+    func moveAllFolderFiles(to typed: String, subfolder: Bool) {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
+            folderRotateNote = "An export is already running."
+            return
+        }
+        guard FolderMove.folderName(typed) != nil else {
+            folderRotateNote = "Type a folder name."
+            return
+        }
+        guard let open = folderURL else {
+            folderRotateNote = "Open a folder."
+            return
+        }
+        folderRotateBusy = true
+        folderRotateNote = "Reading this folder."
+        moveMeter = TouchupMeter(title: "Reading this folder.", done: 0, total: 0, fraction: nil)
+        let openURL = open
+        Task {
+            let listed = await Task.detached {
+                try? FolderListing.list(folder: openURL, includeSubfolders: false)
+            }.value
+            guard let listed else {
+                self.folderRotateBusy = false
+                self.moveMeter = nil
+                self.folderRotateNote = "Could not read this folder."
+                WorkEngine.shared.record(title: "Move", message: self.folderRotateNote ?? "", failed: true)
+                return
+            }
+            let files = listed.filter { !$0.isDirectory }
+            self.folderRotateBusy = false
+            self.startDiskMove(
+                entries: files,
+                to: typed,
+                subfolder: subfolder,
+                emptyNote: "This folder has no photos to move."
+            )
+        }
+    }
+
+    /// Moves these Disk files into the named folder.
+    private func startDiskMove(entries: [FolderEntry], to typed: String, subfolder: Bool, emptyNote: String) {
         guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
             folderRotateNote = "An export is already running."
             return
@@ -832,12 +892,13 @@ final class EditorModel {
             return
         }
         guard let root = browseRoot, let open = folderURL else {
-            folderRotateNote = "Select a file to move."
+            folderRotateNote = emptyNote
             return
         }
-        let chosen = diskMoveTargets()
+        let chosen = entries
         guard !chosen.isEmpty else {
-            folderRotateNote = "Select a file to move."
+            folderRotateNote = emptyNote
+            moveMeter = nil
             return
         }
         var items: [(source: URL, directory: URL)] = []
@@ -853,6 +914,7 @@ final class EditorModel {
         }
         guard !items.isEmpty else {
             folderRotateNote = "Those files are not in this folder."
+            moveMeter = nil
             return
         }
         folderRotateBusy = true
@@ -897,11 +959,12 @@ final class EditorModel {
             self.folderRotateBusy = false
             self.moveMeter = nil
             if moved > 0 {
-                let left = Set(gone)
-                self.folderEntries.removeAll { left.contains($0.id) }
-                self.selectedFolderKeys.subtract(left)
-                self.folderSelectionOrder.removeAll { left.contains($0) }
-                if let key = self.selectedFolderKey, left.contains(key) {
+                let left = Set(gone.map(Self.diskIdentity))
+                let removed = Set(self.folderEntries.filter { left.contains(Self.diskIdentity($0.id)) }.map(\.id))
+                self.folderEntries.removeAll { removed.contains($0.id) }
+                self.selectedFolderKeys.subtract(removed)
+                self.folderSelectionOrder.removeAll { removed.contains($0) }
+                if let key = self.selectedFolderKey, removed.contains(key) {
                     self.selectedFolderKey = self.selectedFolderKeys.first
                     self.folderSelectionAnchor = self.selectedFolderKey
                 }
@@ -911,6 +974,7 @@ final class EditorModel {
             let labels = directories.map { self.diskPlaceLabel(root: root, directory: $0) }
             let outcome = FolderMove.Outcome(moved: moved, stayed: stayed, directories: labels)
             self.folderRotateNote = FolderMove.finishedNotice(name: name, outcome: outcome)
+            WorkEngine.shared.record(title: "Move", message: self.folderRotateNote ?? "", failed: false)
         }
     }
 
@@ -925,6 +989,14 @@ final class EditorModel {
         }
         folderTreeParents = parents
         folderTreeRevision += 1
+    }
+
+    /// `/var` and `/private/var` name the same file. A directory listing uses one and a stored URL can use the other.
+    private static func diskIdentity(_ path: String) -> String {
+        if path.hasPrefix("/private/var/") {
+            return "/var/" + path.dropFirst("/private/var/".count)
+        }
+        return path
     }
 
     /// The destination named from the opened root, such as `Vacation/Album`.
@@ -3349,6 +3421,19 @@ final class EditorModel {
         }
     }
 
+    private func syncPreviewBuildWork() {
+        let note = folderPreviewBuildNote
+        let active = folderPreviewBuildBusy || note?.hasPrefix("Building previews.") == true
+        previewBuildWork = WorkEngine.shared.syncNote(
+            existing: previewBuildWork,
+            title: "Build previews",
+            note: note,
+            active: active,
+            lane: .file,
+            priority: .background
+        )
+    }
+
     /// Stops a Build previews pass. A folder change and Clear Cache use this.
     func cancelFolderPreviewBuild() {
         folderPreviewBuildGeneration += 1
@@ -3415,8 +3500,8 @@ final class EditorModel {
             await Task.yield()
         }
         if generation != folderPreviewBuildGeneration { return }
-        folderPreviewBuildBusy = false
         folderPreviewBuildNote = FolderPreviewBuild.finished(photos: photos.count, built: built, missed: missed)
+        folderPreviewBuildBusy = false
     }
 
     private func hasFolderPreview(_ entry: FolderEntry) -> Bool {
@@ -6594,8 +6679,10 @@ struct Chrome: View {
     @State private var helperUpdateAvailable = false
     @State private var zai = ZAISession()
     @State private var zaiOpen = false
-    /// Adjustments or Info beside the photograph. Kept for this session across Folder and Image.
+    /// Adjustments, Info, or Status beside the photograph. Kept for this session across Folder and Image.
     @State private var imageSide = ImageSide.adjustments
+    /// Images keeps the folder column. Status shows the same task list as Image view.
+    @State private var folderSide = FolderSide.images
 
     private var diskMode: Bool { sourceMode != "server" }
     private var showsImage: Bool { diskMode ? !model.showsFolderGrid : !serverShowsFolder }
@@ -6640,6 +6727,7 @@ struct Chrome: View {
                                 .layoutPriority(1)
                         }
                     } else if diskMode {
+                        folderSide {
                         ScrollView(.vertical) {
                             VStack(spacing: 0) {
                                 if model.showsFolderPager {
@@ -6685,10 +6773,10 @@ struct Chrome: View {
                             .frame(width: 280)
                         }
                         .contentMargins(.trailing, ScrollBarFit.indicatorInset, for: .scrollIndicators)
-                        .frame(width: 280)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .layoutPriority(1)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        }
                     } else {
+                        folderSide {
                         ScrollView(.vertical) {
                             VStack(spacing: 0) {
                             if showsServerFolderPager {
@@ -6791,9 +6879,8 @@ struct Chrome: View {
                         }
                         // A new preview was leaving this bar half outside the panel edge.
                         .contentMargins(.trailing, ScrollBarFit.indicatorInset, for: .scrollIndicators)
-                        .frame(width: 280)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .layoutPriority(1)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        }
                     }
                 }
             }
@@ -7087,13 +7174,6 @@ struct Chrome: View {
                     .disabled(!enabled)
                     .accessibilityIdentifier("Folder print")
                     .help("Prints each selected photo.")
-            }
-            if let meter = model.moveMeter {
-                TouchupProgressBar(
-                    meter: meter,
-                    identifier: "Move progress",
-                    caption: rescanProgressCaption(meter)
-                )
             }
             if let note = model.folderRotateNote {
                 Text(note)
@@ -7470,6 +7550,7 @@ struct Chrome: View {
             Picker("Image side", selection: $imageSide) {
                 Text("Adjustments").tag(ImageSide.adjustments)
                 Text("Info").tag(ImageSide.info)
+                Text("Status").tag(ImageSide.status)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -7477,7 +7558,9 @@ struct Chrome: View {
             .padding(.vertical, 8)
             .accessibilityIdentifier("Image side tabs")
             inspectorRule
-            if imageSide == .info {
+            if imageSide == .status {
+                WorkStatusPanel(engine: .shared)
+            } else if imageSide == .info {
                 ImageInfoPanel(
                     fileURL: model.displayedFileURL,
                     video: model.showsVideo,
@@ -7542,9 +7625,9 @@ struct Chrome: View {
                     inspectorRule
                     InspectorEyedropper(model: model, collapsed: $colorCollapsed)
                     inspectorRule
-                    InspectorGeometry(model: model, collapsed: $geometryCollapsed)
-                    inspectorRule
                     InspectorTouchup(model: model, collapsed: $touchupCollapsed, zaiOpen: $zaiOpen)
+                    inspectorRule
+                    InspectorGeometry(model: model, collapsed: $geometryCollapsed)
                     inspectorRule
                     InspectorVignette(model: model, collapsed: $vignetteCollapsed)
                     inspectorRule
@@ -7563,6 +7646,30 @@ struct Chrome: View {
             .fill(ChromePalette.hairline)
             .frame(height: 1)
             .accessibilityHidden(true)
+    }
+
+    /// Images is the folder column. Status is the shared task list. The tabs sit above Preview.
+    private func folderSide<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            Picker("Folder side", selection: $folderSide) {
+                Text("Images").tag(FolderSide.images)
+                Text("Status").tag(FolderSide.status)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("Folder side tabs")
+            folderColumnRule
+            if folderSide == .status {
+                WorkStatusPanel(engine: .shared)
+            } else {
+                content()
+            }
+        }
+        .frame(width: 280)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .layoutPriority(1)
     }
 
     private var folderColumnRule: some View {

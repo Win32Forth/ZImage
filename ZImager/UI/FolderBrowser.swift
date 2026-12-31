@@ -675,6 +675,10 @@ nonisolated enum FolderPreviewCache {
         guard max(image.width, image.height) <= maxLongEdge else {
             throw FolderPreviewError.unreadable(source.lastPathComponent)
         }
+        let uti = (CGImageSourceGetType(imageSource) as String?) ?? ""
+        if let shown = ProxyRenderer.displayReferred(image, uti: uti) {
+            image = shown
+        }
         return image
     }
 
@@ -1040,14 +1044,6 @@ struct FolderBrowser: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(ChromePalette.panel)
-
-            if let meter = model.folderPreviewMeter {
-                TouchupProgressBar(
-                    meter: meter,
-                    identifier: "Folder preview progress",
-                    caption: model.folderPreviewProgress
-                )
-            }
 
             if let folderMessage = model.folderMessage {
                 Text(folderMessage)

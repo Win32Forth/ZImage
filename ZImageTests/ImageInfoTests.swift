@@ -15,6 +15,8 @@ final class ImageInfoTests: XCTestCase {
         XCTAssertEqual(report.date.first, url.lastPathComponent)
         XCTAssertTrue(report.date.contains("DateTimeOriginal 1999:03:02 12:00:00"))
         XCTAssertTrue(report.date.contains { $0.hasPrefix("File date 1999-03-02") })
+        let bytes = try XCTUnwrap(url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        XCTAssertTrue(report.date.contains("File size \(String(format: "%.1f MB", Double(bytes) / 1_000_000))"))
         XCTAssertFalse(report.date.contains { $0.contains("PixelWidth") })
 
         XCTAssertTrue(report.general.contains("PixelWidth  8"))
@@ -36,6 +38,7 @@ final class ImageInfoTests: XCTestCase {
             .appendingPathComponent("zimage-info-missing-\(UUID().uuidString).jpg")
         let report = ImageInfoFacts.read(url, video: false)
         XCTAssertTrue(report.date.contains("The file could not be read from the library folder."))
+        XCTAssertTrue(report.date.contains("No file size is stored."))
         XCTAssertTrue(report.general.isEmpty)
         XCTAssertTrue(report.exif.isEmpty)
         XCTAssertTrue(report.tiff.isEmpty)

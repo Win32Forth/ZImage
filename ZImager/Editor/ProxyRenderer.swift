@@ -148,7 +148,7 @@ nonisolated enum ProxyRenderer {
     /// values encode as black on an 8-bit screen when the scene is dark. Shift
     /// exposure so the log-average luminance sits near middle gray, then store
     /// 8-bit sRGB. JPEG and the other stills are left as ImageIO decoded them.
-    private static func displayReferred(_ image: CGImage, uti: String) -> CGImage? {
+    static func displayReferred(_ image: CGImage, uti: String) -> CGImage? {
         guard image.bitmapInfo.contains(.floatComponents), isSceneReferred(uti) else { return nil }
         guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
               let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }

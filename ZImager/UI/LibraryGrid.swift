@@ -15,6 +15,8 @@ struct LibraryGrid: View {
     @State private var renameAsset: LibraryAsset?
     @State private var renameName = ""
     @State private var fileDrop = false
+    @State private var folderReadWork: UUID?
+    @State private var previewNoteWork: UUID?
 
     private func columns(for width: CGFloat) -> [GridItem] {
         let count = PreviewSize.columnCount(width: width, cell: browser.previewPoints)
@@ -70,45 +72,6 @@ struct LibraryGrid: View {
                 if media == "photo", live {
                     contentSearchBar
                 }
-                if browser.contentSearchBusy {
-                    TouchupProgressBar(
-                        meter: TouchupMeter(title: "Searching this folder", done: 0, total: 0, fraction: nil),
-                        identifier: "Content search progress",
-                        caption: "Searching this folder"
-                    )
-                    .padding(.horizontal, 8)
-                } else if let meter = browser.indexMeter {
-                    TouchupProgressBar(
-                        meter: meter,
-                        identifier: "Index progress",
-                        caption: rescanProgressCaption(meter)
-                    )
-                    .padding(.horizontal, 8)
-                }
-                if let meter = browser.organizeMeter {
-                    TouchupProgressBar(
-                        meter: meter,
-                        identifier: "Organize progress",
-                        caption: rescanProgressCaption(meter)
-                    )
-                    .padding(.horizontal, 8)
-                }
-                if live, let meter = browser.rescanMeter {
-                    TouchupProgressBar(
-                        meter: meter,
-                        identifier: "Rescan progress",
-                        caption: rescanProgressCaption(meter)
-                    )
-                    .padding(.horizontal, 8)
-                }
-                if let meter = browser.moveMeter {
-                    TouchupProgressBar(
-                        meter: meter,
-                        identifier: "Move progress",
-                        caption: rescanProgressCaption(meter)
-                    )
-                    .padding(.horizontal, 8)
-                }
             }
             PreviewSizeSlider(points: Binding(
                 get: { browser.previewPoints },
@@ -117,22 +80,25 @@ struct LibraryGrid: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             noticeLine
-            if let meter = browser.folderGridMeter {
-                TouchupProgressBar(
-                    meter: meter,
-                    identifier: "Server folder progress",
-                    caption: meter.total == 0
-                        ? FolderPreviewBuild.reading
-                        : FolderPreviewPrepare.progress(done: meter.done, total: meter.total)
-                )
-                .padding(.horizontal, 8)
-            } else if let status = browser.previewStatus {
-                Text(status)
-                    .font(.system(size: 13))
-                    .foregroundStyle(ChromePalette.ink)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
+            Color.clear
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+                .onChange(of: browser.folderGridMeter, initial: true) { _, meter in
+                    folderReadWork = WorkEngine.shared.reflect(
+                        existing: folderReadWork,
+                        meter: meter,
+                        lane: .file,
+                        priority: .background
+                    )
+                }
+                .onChange(of: browser.previewStatus, initial: true) { _, text in
+                    previewNoteWork = WorkEngine.shared.reflectText(
+                        existing: previewNoteWork,
+                        title: text,
+                        lane: .file,
+                        priority: .background
+                    )
+                }
             if let banner = browser.session.banner {
                 OfflineBanner(text: banner)
             }

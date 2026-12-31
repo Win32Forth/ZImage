@@ -1,4 +1,6 @@
 import AppKit
+import CoreGraphics
+import ImageIO
 import PDFKit
 import XCTest
 @testable import ZImager
@@ -370,6 +372,40 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.folderPreviewBuildNote, "Every photo in this folder already has a preview.")
     }
 
+    /// Flat Radiance RGBE. Width stays under 8 so each scanline is uncompressed.
+    private static func writeRadiance(width: Int, height: Int, red: Float, green: Float, blue: Float, to url: URL) throws {
+        var bytes = Data("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y \(height) +X \(width)\n".utf8)
+        let peak = max(red, max(green, blue))
+        let exponent = Int(floor(log2(Double(peak)))) + 1
+        let mantissa = peak / Float(pow(2, Double(exponent)))
+        let scale = mantissa * 256 / peak
+        func channel(_ value: Float) -> UInt8 {
+            UInt8(clamping: Int(value * scale))
+        }
+        let pixel = [channel(red), channel(green), channel(blue), UInt8(clamping: exponent + 128)]
+        for _ in 0..<(width * height) {
+            bytes.append(contentsOf: pixel)
+        }
+        try bytes.write(to: url)
+    }
+
+    private static func centerPixel(_ image: CGImage) -> [UInt8] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return [0, 0, 0, 0] }
+        let x = image.width / 2
+        let y = image.height / 2
+        context.draw(image, in: CGRect(x: -CGFloat(x), y: -CGFloat(y), width: CGFloat(image.width), height: CGFloat(image.height)))
+        return pixel
+    }
+
     private static func writeTinyJPEG(to url: URL) throws {
         let image = NSImage(size: NSSize(width: 8, height: 8))
         image.lockFocus()
@@ -529,6 +565,86 @@ final class LibraryGridTests: XCTestCase {
         browser.openPrimary(jpegAsset)
         browser.openPrimary(hdrAsset)
         XCTAssertEqual(opened, [jpeg, radiance])
+    }
+
+    func testCatalogPicturesTheEditorCanOpenWaitForAPreview() async throws {
+        let waiting = Data("""
+        {"rows":[
+          {"uid":"radiance","relPath":"Photos/a.hdr","ext":"hdr","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false},
+          {"uid":"scene","relPath":"Photos/a.exr","ext":"exr","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false},
+          {"uid":"drawing","relPath":"Photos/a.pict","ext":"pict","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false},
+          {"uid":"layered","relPath":"Photos/a.psd","ext":"psd","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
+        let leftOut = Data("""
+        {"rows":[
+          {"uid":"page","relPath":"Photos/a.pdf","ext":"pdf","mediaClass":"pdf","phase":"discovered","isKeeper":false,"pinned":false},
+          {"uid":"note","relPath":"Photos/a.txt","ext":"txt","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                let body = request.url?.path == "/v1/assets" ? waiting : Data()
+                return HelperResponse(status: 200, body: body)
+            },
+            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            openFile: { _, _ in }
+        )
+        await browser.reload()
+        XCTAssertEqual(browser.rows.map(\.uid), ["radiance", "scene", "drawing", "layered"])
+        for asset in browser.rows {
+            XCTAssertTrue(browser.canOpenInEditor(asset))
+        }
+        XCTAssertTrue(browser.awaitsPreviews)
+        XCTAssertEqual(browser.previewStatus, "Reduced previews are still being written. These squares fill in as each one is stored.")
+
+        let skipped = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                let body = request.url?.path == "/v1/assets" ? leftOut : Data()
+                return HelperResponse(status: 200, body: body)
+            },
+            libraryRoot: URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+            openFile: { _, _ in }
+        )
+        await skipped.reload()
+        XCTAssertFalse(skipped.awaitsPreviews)
+        XCTAssertTrue(skipped.canOpenInEditor(skipped.rows[0]))
+        XCTAssertFalse(skipped.canOpenInEditor(skipped.rows[1]))
+    }
+
+    func testADarkRadianceFileGetsAVisibleFolderPreview() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-hdr-preview-\(UUID().uuidString)", isDirectory: true)
+        let photos = root.appendingPathComponent("Photos", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = photos.appendingPathComponent("dark.hdr")
+        try Self.writeRadiance(width: 4, height: 4, red: 0.002, green: 0.0015, blue: 0.001, to: file)
+        let page = Data("""
+        {"rows":[
+          {"uid":"radiance","relPath":"Photos/dark.hdr","ext":"hdr","mediaClass":"other","phase":"discovered","isKeeper":false,"pinned":false}
+        ],"nextCursor":""}
+        """.utf8)
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                let body = request.url?.path == "/v1/assets" ? page : Data()
+                return HelperResponse(status: 200, body: body)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        await browser.reload()
+        XCTAssertTrue(browser.awaitsPreviews)
+        let shown = await browser.previewVisibleBatch()
+        XCTAssertEqual(shown, 1)
+        let jpeg = try XCTUnwrap(browser.cells["radiance"]?.imageData)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertFalse(image.bitmapInfo.contains(.floatComponents))
+        let pixel = Self.centerPixel(image)
+        XCTAssertGreaterThan(pixel[0], 40)
+        XCTAssertGreaterThan(pixel[1], 40)
+        XCTAssertFalse(browser.awaitsPreviews)
     }
 
     func testVideoListSortsByDateAndPhotosOmitVideos() async throws {
@@ -1588,8 +1704,17 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Albums", fileRelPath: "Photos/2024/a.jpg", folderName: "Tom Schoenect"))
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/2024", fileRelPath: "Photos/2024/a.jpg", folderName: "../Tom"))
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/2024", fileRelPath: "Photos/2024/a.jpg", folderName: "2010/../2010-05-31"))
-        XCTAssertNil(FolderMove.directory(displayFolder: "Photos/_Review", fileRelPath: "Photos/_Review/a.jpg", folderName: "_Removed"))
+        XCTAssertEqual(
+            FolderMove.directory(displayFolder: "Photos/_Review", fileRelPath: "Photos/_Review/a.jpg", folderName: "_Removed"),
+            "Photos/_Removed"
+        )
+        XCTAssertEqual(
+            FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: " Photos/_Removed ", subfolder: true),
+            "Photos/_Removed"
+        )
         XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "2010/_Removed"))
+        XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "_Duplicates"))
+        XCTAssertNil(FolderMove.directory(displayFolder: "Photos/Inbox", fileRelPath: "Photos/Inbox/a.jpg", folderName: "_Review"))
         XCTAssertEqual(
             FolderMove.rescanPrefixes(displayFolder: "Photos/_Review", destinations: ["Photos/Tom Schoenect"]),
             ["Photos/_Review", "Photos/Tom Schoenect"]
@@ -1613,6 +1738,17 @@ final class LibraryGridTests: XCTestCase {
             folderName: "2010/2010-05-31"
         )
         XCTAssertEqual(dest, "Photos/2010/2010-05-31")
+        let shelf = FolderMove.directory(
+            displayFolder: "Photos/Inbox",
+            fileRelPath: "Photos/Inbox/a.jpg",
+            folderName: "_Removed"
+        )
+        XCTAssertEqual(shelf, "Photos/_Removed")
+        let removed = FolderMove.perform(libraryRoot: root, items: [("Photos/Inbox/a.jpg", shelf!)])
+        XCTAssertEqual(removed.moved, 1)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/_Removed/a.jpg")), Data("day".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        try Data("day".utf8).write(to: photo)
         let outcome = FolderMove.perform(libraryRoot: root, items: [("Photos/Inbox/a.jpg", dest!)])
         XCTAssertEqual(outcome.moved, 1)
         let landed = root.appendingPathComponent("Photos/2010/2010-05-31/a.jpg")
@@ -2091,6 +2227,70 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.notice, "Merged 3 files into Photos/2010/2010-07-05. 1 stayed.")
         XCTAssertFalse(browser.moveBusy)
         XCTAssertEqual(fake.paths.filter { $0 == "/v1/folders/rescan" }.count, 2)
+    }
+
+    func testAllPhotosFromFolderMovesFilesAndLeavesTheFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-all-photos-\(UUID().uuidString)", isDirectory: true)
+        let source = root.appendingPathComponent("Photos/bad-name", isDirectory: true)
+        let nested = source.appendingPathComponent("event", isDirectory: true)
+        let destination = root.appendingPathComponent("Photos/2010/good-name", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kept = destination.appendingPathComponent("a.jpg")
+        let moving = source.appendingPathComponent("a.jpg")
+        let other = source.appendingPathComponent("b.jpg")
+        let clip = source.appendingPathComponent("clip.mov")
+        let inside = nested.appendingPathComponent("c.jpg")
+        try Data("kept".utf8).write(to: kept)
+        try Data("moving".utf8).write(to: moving)
+        try Data("other".utf8).write(to: other)
+        try Data("clip".utf8).write(to: clip)
+        try Data("inside".utf8).write(to: inside)
+        try Data("junk".utf8).write(to: source.appendingPathComponent("Thumbs.db"))
+        try Data("note".utf8).write(to: source.appendingPathComponent("notes.txt"))
+        try FileManager.default.createSymbolicLink(
+            at: source.appendingPathComponent("link.jpg"),
+            withDestinationURL: moving
+        )
+        let applied = Data(#"{"prefix":"Photos/bad-name","runState":"completed","phase":"","done":1,"total":1,"added":1,"removed":1,"applied":true}"#.utf8)
+        let fake = GridFakeListener()
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
+        fake.enqueue(.success(HelperResponse(status: 200, body: applied)))
+        let browser = LibraryBrowser(
+            client: HelperClient(credentials: HelperCredentials(host: "192.168.1.20", pin: Data([1]), token: "t")) { request in
+                try await fake.send(request)
+            },
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/bad-name"
+        await browser.moveAllPhotos(to: "2010/good-name")
+        XCTAssertEqual(try Data(contentsOf: kept), Data("kept".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a-2.jpg")), Data("moving".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("b.jpg")), Data("other".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("clip.mov")), Data("clip".utf8))
+        XCTAssertEqual(try Data(contentsOf: inside), Data("inside".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: moving.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clip.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.appendingPathComponent("bad-name").path))
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("Thumbs.db")), Data("junk".utf8))
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("notes.txt")), Data("note".utf8))
+        let link = try source.appendingPathComponent("link.jpg").resourceValues(forKeys: [.isSymbolicLinkKey])
+        XCTAssertEqual(link.isSymbolicLink, true)
+        XCTAssertEqual(browser.displayFolder, "Photos/bad-name")
+        XCTAssertEqual(browser.notice, "Moved 3 files to Photos/2010/good-name.")
+        XCTAssertFalse(browser.moveBusy)
+        XCTAssertNil(browser.moveMeter)
+        XCTAssertFalse(fake.paths.contains("/v1/folders/rename"))
+        XCTAssertEqual(fake.paths.filter { $0 == "/v1/folders/rescan-page" }.count, 2)
+        browser.displayFolder = "Photos"
+        await browser.moveAllPhotos(to: "2010/good-name")
+        XCTAssertEqual(browser.notice, "Open the folder whose photos should move.")
+        XCTAssertEqual(try Data(contentsOf: inside), Data("inside".utf8))
     }
 
     func testMoveCurrentFolderLeavesBothFoldersWhenMergeIsOff() async throws {

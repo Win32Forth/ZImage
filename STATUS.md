@@ -14,6 +14,66 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-30 — ZImager 2.2.8 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.8-macOS.dmg` and GitHub release v2.2.8.
+- Notes: The disk image is `Releases/ZImager-2.2.8-macOS.dmg`, sha256 `28ddd47e84c00808a12910deebb0fdec95ced419722fd4601480bbaca28cba9e`, 31357120 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.8-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `cf64b8c3-0e46-469d-b2ef-bc5c2af8f7f6` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `db9a0325-247d-4fd2-ba20-e763fcf189af` Accepted. Marketing version 2.2.8 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 30, 2026. Image view has Status beside Adjustments and Info. Folder view has Images and Status above Preview. Status lists running work on top and finished or failed work below, newest first. The split can be dragged. A move, Organize, Clean, a preview build, a rescan, a search, and indexing report there. The photos leave the grid when the files have moved. The catalog write continues in Status and stays off the main thread. A folder grid builds a preview for every still the editor can open, including PICT, Photoshop, Radiance, OpenEXR, and X3F. A dark Radiance or OpenEXR preview uses the same exposure shift as Image view. PDF files and videos stay out. The Date panel and the Info tab show the file size in decimal megabytes. All Photos from folder moves every photo and video in the open folder and leaves that folder where it is. Flatten develops an X3F, then writes a 16-bit TIFF. Touchup sits under Color. Move to Folder accepts `Photos/_Removed`. Remove selected uses that same move. The 2.2.7, 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.2, 2.1.0, and 2.0.0 images stay. The 1.9.6 image stays removed. `/Applications/ZImager.app` was not replaced.
+
+## 2026-12-30 — Status panel lists the task engine
+
+- Status: done
+- Scope: Image view and Folder view.
+- Notes: Long work is a task on a shared list. Catalog recording, Organize, Clean, preview builds, moves, rescans, search, and indexing report there. The catalog lane runs one page at a time. The file lane runs three tasks at a time. A click outranks a queued catalog page. The same folder key does not run twice at once. Image view has a Status tab beside Adjustments and Info. Folder view has Images and Status above Preview. Status shows running and queued tasks on top and completed or failed results below, newest first. The splitter between them is dragged to change the split. The helper is unchanged. This is not in the 2.2.7 disk image. The task list lives in LibraryActivity.swift and the Status panel lives in ImageInfo.swift, so an already-open Xcode project compiles them. The running debugger picks this up on the next Run.
+
+## 2026-12-30 — Catalog recording stays off the main thread
+
+- Status: done
+- Scope: Move to Folder catalog queue.
+- Notes: The files are already in the destination when the line says Recording the move in the catalog. A long queue, such as 6 of 2587, was read and rewritten on the main thread between pages, and a click read that same list. The queue is now read once away from the main thread. A large queue is written back in batches of 25 pages, not after every page. A click looks up a move from the copy already in memory and does not open the list. The helper is unchanged. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run. The current run keeps the old behavior until then.
+
+## 2026-12-30 — Remove selected uses the file move
+
+- Status: done
+- Scope: Move selected files panel, Disk and Server.
+- Notes: Typing `_Removed` in Move to Folder puts the selected files in `Photos/_Removed`. On Disk that folder is `_Removed` under the opened root. A longer path that contains `_Removed` is still refused. `_Duplicates` and `_Review` are still refused. Remove selected, under Move to Folder, moves the selection there with the same file move. It does not use Remove from library. The subfolder box does not nest that shelf. The helper is unchanged. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
+## 2026-12-30 — Image info shows file size
+
+- Status: done
+- Scope: Date section of the Info tab in Image view.
+- Notes: The photograph or video on screen shows a File size line in decimal megabytes, the same line as the folder Date panel. A missing file says no file size is stored. The helper is unchanged. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
+## 2026-12-30 — Touchup sits under Color
+
+- Status: done
+- Scope: Image view adjustment column.
+- Notes: The column order is Tone, Curve, Color, Touchup, Geometry, Vignette, then History. Geometry moved to just below Touchup. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
+## 2026-12-30 — Flatten develops an X3F
+
+- Status: done
+- Scope: Flatten in the Tone panel.
+- Notes: Flatten was asking ImageIO to read the X3F. ImageIO has no Sigma decoder, so the button said it could not read the file after the picture had already opened. Flatten now develops the X3F with the same converter the editor uses, then applies the edits to that picture and writes a 16-bit TIFF. The bar says "Developing the X3F." while the converter runs. When the converter cannot develop the file, Flatten uses the embedded preview. The original X3F stays. The helper is unchanged. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
+## 2026-12-30 — All Photos from folder
+
+- Status: done
+- Scope: Move selected files panel, Disk and Server.
+- Notes: Move current folder places the open folder inside the folder you type. Merge unpacks the photos only when a folder of the same name is already there. All Photos from folder moves every photo and video in the open folder into the folder you type, including pages that are not on screen. The open folder stays where it is. A subfolder stays. A matching file name gets -2. The catalog records the paths that moved. The helper is unchanged. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
+## 2026-12-30 — Date panel shows file size
+
+- Status: done
+- Scope: Date panel in Folder view, Disk and Server.
+- Notes: The selected photo or video shows a File size line in decimal megabytes, the same unit as the folder menu. The size is read from the file on disk, including a file whose catalog path is stale. A missing file says no file size is stored. The helper is unchanged.
+
+## 2026-12-30 — Previews for every picture the editor opens
+
+- Status: done
+- Scope: Folder grid previews, Disk and Server.
+- Notes: A search for `.hdr` listed catalog rows with no picture. The helper records Radiance, OpenEXR, PICT, and Photoshop files as `other`, and the preview pass only built pictures for `image` and `raw`. The page on screen now builds a preview for every still the editor can open, including those four, and stores it in the catalog. A dark Radiance or OpenEXR preview uses the same exposure shift as Image view, so the square is not black. JPEG is unchanged. PDF files and videos stay out. Build previews still asks for the name filter to be cleared. The helper is unchanged, so it does not make these previews on its own. This is not in the 2.2.7 disk image. The running Xcode copy picks it up on the next Run.
+
 ## 2026-12-30 — ZImager 2.2.7 disk image
 
 - Status: done

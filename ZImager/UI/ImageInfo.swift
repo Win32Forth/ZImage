@@ -6,6 +6,7 @@ import SwiftUI
 enum ImageSide: Hashable {
     case adjustments
     case info
+    case status
 }
 
 /// Date, general, Exif, and TIFF facts read from the photograph on screen.
@@ -40,6 +41,7 @@ nonisolated enum ImageInfoFacts {
             date.append(contentsOf: header.lines)
         }
         date.append(fileDateLine(url))
+        date.append(fileSizeLine(url))
         let props = properties(of: url)
         return ImageInfoReport(
             date: date,
@@ -61,6 +63,7 @@ nonisolated enum ImageInfoFacts {
             }
         }
         date.append(fileDateLine(url))
+        date.append(fileSizeLine(url))
         let props = properties(of: url)
         return ImageInfoReport(
             date: date,
@@ -77,6 +80,13 @@ nonisolated enum ImageInfoFacts {
         let stamp = FolderOrganize.fileStamp(date)
         guard !stamp.isEmpty else { return "No file date is stored." }
         return "File date \(stamp)"
+    }
+
+    /// Decimal megabytes, the same line the folder Date panel shows.
+    private nonisolated static func fileSizeLine(_ url: URL) -> String {
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        guard let bytes, bytes >= 0 else { return "No file size is stored." }
+        return "File size \(String(format: "%.1f MB", Double(bytes) / 1_000_000))"
     }
 
     private nonisolated static func properties(of url: URL) -> [String: Any] {
@@ -257,5 +267,179 @@ struct ImageInfoPanel: View {
         if self.fileURL == fileURL, self.video == video {
             facts = report
         }
+    }
+}
+
+import SwiftUI
+
+/// Images keeps the folder column as it is. Status shows the same task list as Image view.
+enum FolderSide: Hashable {
+    case images
+    case status
+}
+
+/// Tasks that are running or waiting, and the sentences they left behind.
+/// The top list is the work. The bottom list is the newest result first.
+struct WorkStatusPanel: View {
+    @Bindable var engine: WorkEngine
+    @AppStorage("ZImage.statusSplit") private var fraction = 0.42
+
+    var body: some View {
+        GeometryReader { geo in
+            let total = geo.size.height
+            let handle: CGFloat = 8
+            let room = max(total - handle, 0)
+            let lowerBound = min(72, room / 2)
+            let upperBound = max(lowerBound, room - lowerBound)
+            let top = min(max(CGFloat(fraction) * room, lowerBound), upperBound)
+            VStack(spacing: 0) {
+                taskList
+                    .frame(height: top)
+                StatusSplitDivider(fraction: $fraction, span: room)
+                resultList
+                    .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(ChromePalette.panel)
+        .accessibilityIdentifier("Status panel")
+    }
+
+    private var taskList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Tasks")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ChromePalette.ink)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+            if engine.active.isEmpty {
+                Text("No task is running.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .accessibilityIdentifier("Status tasks empty")
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(engine.active) { item in
+                            taskRow(item)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityIdentifier("Status tasks")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func taskRow(_ item: WorkItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.line)
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(item.state.label) · \(item.lane.label) · \(item.priority.label)")
+                .font(.system(size: 11))
+                .foregroundStyle(ChromePalette.muted)
+            if item.state == .running {
+                if let fraction = item.fraction {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                        .tint(ChromePalette.toolActive)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(ChromePalette.toolActive)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("Status task")
+    }
+
+    private var resultList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Results")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ChromePalette.ink)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            if engine.results.isEmpty {
+                Text("No finished task yet.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.muted)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .accessibilityIdentifier("Status results empty")
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(engine.results) { result in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(result.message)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ChromePalette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(result.failed ? "Failed" : "Completed")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(ChromePalette.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier(result.failed ? "Status failure" : "Status result")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityIdentifier("Status results")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// The line between Tasks and Results. Drag it to give one list more of the column.
+struct StatusSplitDivider: View {
+    @Binding var fraction: Double
+    var span: CGFloat
+    @State private var start: Double?
+
+    var body: some View {
+        Rectangle()
+            .fill(ChromePalette.hairline)
+            .frame(height: 1)
+            .frame(height: 8)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if start == nil { start = fraction }
+                        let room = max(span, 1)
+                        let next = (start ?? fraction) + Double(value.translation.height / room)
+                        fraction = min(0.8, max(0.2, next))
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    NSCursor.resizeUpDown.set()
+                case .ended:
+                    NSCursor.arrow.set()
+                }
+            }
+            .accessibilityLabel("Status split")
+            .accessibilityIdentifier("Status splitter")
     }
 }

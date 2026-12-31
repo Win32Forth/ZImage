@@ -1,0 +1,39 @@
+ZImager 2.2.8
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.8 changes
+------------------
+The helper this app installs stays 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper.
+
+Image view has Status beside Adjustments and Info. Folder view has
+Images and Status above Preview. Status lists work that is running on
+top and finished or failed work below, newest first. Drag the split
+between them. A move, Organize, Clean, a preview build, a rescan, a
+search, and indexing report there. The photos leave the grid when the
+files have moved. The catalog write continues in Status.
+
+A folder grid builds a preview for every still the editor can open,
+including PICT, Photoshop, Radiance, OpenEXR, and X3F. A dark Radiance
+or OpenEXR preview uses the same exposure shift as Image view. PDF
+files and videos stay out.
+
+The Date panel and the Info tab show the file size in decimal
+megabytes. All Photos from folder moves every photo and video in the
+open folder and leaves that folder where it is. Flatten develops an
+X3F, then writes a 16-bit TIFF. Touchup sits under Color. Move to
+Folder accepts Photos/_Removed. Remove selected uses that same move.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.

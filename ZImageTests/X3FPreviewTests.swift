@@ -69,6 +69,61 @@ final class X3FPreviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(model.proxy?.longEdge ?? Int.max, ProxyRenderer.maxLongEdge)
     }
 
+    func testFlattenDevelopsAnX3FInsteadOfAskingImageIO() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-x3f-flat-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let developed = root.appendingPathComponent("developed.tif")
+        try writeTIFF(width: 20, height: 10, to: developed)
+        let script = root.appendingPathComponent("convert.sh")
+        let body = "#!/bin/sh\ncp \"\(developed.path)\" \"$2\"\n"
+        try body.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        setenv("ZIMAGER_X3F", script.path, 1)
+        defer { unsetenv("ZIMAGER_X3F") }
+        let x3f = root.appendingPathComponent("SDIM1019.X3F")
+        try Data(count: 70_000).write(to: x3f)
+        let tiff = root.appendingPathComponent("out.tiff")
+        var titles: [String] = []
+        let product = try FlattenWriter.produce(
+            pixels: x3f,
+            depthFrom: x3f,
+            state: .identity,
+            tiff: tiff,
+            replacing: false
+        ) { title, _, _, _ in
+            titles.append(title)
+        }
+        XCTAssertEqual(product.pixelWidth, 20)
+        XCTAssertEqual(product.pixelHeight, 10)
+        XCTAssertEqual(product.bitDepth, 16)
+        XCTAssertTrue(titles.contains("Developing the X3F."))
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: tiff.path))
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: x3f.path))
+    }
+
+    func testFlattenNamesTheX3FWhenItCannotBeDeveloped() throws {
+        setenv("ZIMAGER_X3F", "/usr/bin/false", 1)
+        defer { unsetenv("ZIMAGER_X3F") }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-x3f-unread-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("SDIM1019.X3F")
+        try Data(count: 70_000).write(to: url)
+        let tiff = folder.appendingPathComponent("out.tiff")
+        XCTAssertThrowsError(try FlattenWriter.produce(
+            pixels: url,
+            depthFrom: url,
+            state: .identity,
+            tiff: tiff,
+            replacing: false
+        ) { _, _, _, _ in }) { error in
+            XCTAssertEqual(error.localizedDescription, "Could not read SDIM1019.X3F.")
+        }
+    }
+
     func testARejectedSensorDecodeKeepsThePreview() throws {
         setenv("ZIMAGER_X3F", "/usr/bin/false", 1)
         defer { unsetenv("ZIMAGER_X3F") }
@@ -167,6 +222,28 @@ final class X3FPreviewTests: XCTestCase {
         while !ready(), Date() < deadline {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
+    }
+
+    private func writeTIFF(width: Int, height: Int, to url: URL) throws {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let image = context.makeImage() else {
+            XCTFail("Could not draw a TIFF")
+            return
+        }
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
+            XCTFail("Could not start a TIFF")
+            return
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
     }
 
     /// FOVb file with a skipped PROP section, a small raw JPEG, a larger SECi JPEG, and one entry past EOF.
