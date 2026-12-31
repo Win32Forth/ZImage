@@ -14,6 +14,24 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2026-12-31 — ZImager 2.2.9 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.9-macOS.dmg` and GitHub release v2.2.9.
+- Notes: The disk image is `Releases/ZImager-2.2.9-macOS.dmg`, sha256 `cb54d773275bcdbd6f17c759533ab61c734db495839b0f28fd4785ea7e874c13`, 31393985 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.9-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `54f18c59-8027-47c1-9d0f-154a524e0210` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `6f2976fb-458a-4310-9b4c-aa28ce135f38` Accepted. Marketing version 2.2.9 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says December 31, 2026. Folder view has a Geometry panel under Move selected files and above Merge photos, with Rotate left, Rotate right, Flip left/right, and Flip top/bottom. Those four leave the row beside the Folder/Image selector. Paste settings, Export, and Print stay on the right of that row. Image view Geometry has Flip left/right and Flip top/bottom under Rotate left and Rotate right. Review and Duplicates keep the same four controls under Date. Organize turns a one-digit month or day into two digits, strips a leading camera-card token, and merges a folder whose name is already in the year folder. A file name that is already there gains -2. The 2.2.8, 2.2.7, 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.1, 2.2.0, 2.1.0, and 2.0.0 images stay. The 2.1.2 image is removed. The 1.9.6 image stays removed. `/Applications/ZImager.app` was not replaced.
+
+## 2026-12-31 — Organize strips card tokens and merges a matching folder
+
+- Status: done
+- Scope: Organize event-folder names.
+- Notes: A dated event folder still moves into Photos/YYYY as one folder. A one-digit month or day becomes two digits. A leading camera-card token is removed. That includes IMAGES, and three digits with an optional underscore before a card name such as PANA, SIGMA, FUJI, SONY, MSDCF, OLYMP, or NCD60. When the resulting name is already in the year folder, the two folders become one. A file name that is already there gains -2. The helper is unchanged. This is not in the 2.2.8 disk image. It ships in 2.2.9.
+
+## 2026-12-30 — Folder Geometry holds rotate and flip
+
+- Status: done
+- Scope: Folder view column and Image view Geometry.
+- Notes: Folder view has a Geometry panel under Move selected files and above Merge photos. It has Rotate left, Rotate right, Flip left/right, and Flip top/bottom. Those four leave the row beside the Folder/Image selector. Paste settings, Export, and Print stay on the right of that row, beside the Images and Status tabs. Image view Geometry has Flip left/right and Flip top/bottom on the row under Rotate left and Rotate right. Rotate left and Rotate right are not beside the Image tab. Review and Duplicates keep the same four controls on a Geometry panel under Date. The helper is unchanged. This is not in the 2.2.8 disk image. It ships in 2.2.9.
+
 ## 2026-12-30 — ZImager 2.2.8 disk image
 
 - Status: done

@@ -164,6 +164,7 @@ enum FolderPanelStore {
     static let preview = "ZImage.folderPreviewCollapsed"
     static let date = "ZImage.folderDateCollapsed"
     static let move = "ZImage.folderMoveCollapsed"
+    static let geometry = "ZImage.folderGeometryCollapsed"
     static let merge = "ZImage.folderMergeCollapsed"
     static let build = "ZImage.folderBuildPreviewsCollapsed"
 }

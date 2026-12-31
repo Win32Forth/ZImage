@@ -1,7 +1,54 @@
 import AppKit
 import SwiftUI
 
-/// Joins two photos, or stacks an exposure bracket. On Disk and on the server it sits under Move selected files.
+/// Rotate and flip for the selected stills. It sits under Move selected files and above Merge photos.
+struct FolderGeometryPanel: View {
+    var enabled: Bool
+    var rotate: (Bool) -> Void
+    var flip: (Bool) -> Void
+
+    @AppStorage(FolderPanelStore.geometry) private var collapsed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            InspectorPanelHeader(title: "Geometry", collapsed: collapsed) { collapsed.toggle() }
+            if !collapsed {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("Rotate left") { rotate(false) }
+                            .buttonStyle(LibraryPushButtonStyle())
+                            .disabled(!enabled)
+                            .accessibilityIdentifier("Rotate left")
+                            .help("Turns the selected photos a quarter turn to the left, saves their settings, and rebuilds their previews.")
+                        Button("Rotate right") { rotate(true) }
+                            .buttonStyle(LibraryPushButtonStyle())
+                            .disabled(!enabled)
+                            .accessibilityIdentifier("Rotate right")
+                            .help("Turns the selected photos a quarter turn to the right, saves their settings, and rebuilds their previews.")
+                    }
+                    HStack(spacing: 8) {
+                        Button("Flip left/right") { flip(true) }
+                            .buttonStyle(LibraryPushButtonStyle())
+                            .disabled(!enabled)
+                            .accessibilityIdentifier("Flip left/right")
+                            .help("Mirrors the left and right edges of the selected photos, saves their settings, and rebuilds their previews.")
+                        Button("Flip top/bottom") { flip(false) }
+                            .buttonStyle(LibraryPushButtonStyle())
+                            .disabled(!enabled)
+                            .accessibilityIdentifier("Flip top/bottom")
+                            .help("Mirrors the top and bottom edges of the selected photos, saves their settings, and rebuilds their previews.")
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(ChromePalette.panel)
+        .accessibilityIdentifier("Folder geometry panel")
+    }
+}
+
+/// Joins two photos, or stacks an exposure bracket. On Disk and on the server it sits under Geometry.
 struct MergePhotosPanel: View {
     var firstName: String?
     var secondName: String?

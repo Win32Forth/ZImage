@@ -490,9 +490,9 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: movedNote), Data("note".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: shot.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
-        XCTAssertEqual(try Data(contentsOf: stay), Data("stay".utf8))
+        XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("nested/stay.jpg")), Data("stay".utf8))
         XCTAssertEqual(try Data(contentsOf: already), Data("keep".utf8))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: parked.appendingPathComponent("stay.jpg").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stay.path))
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/1999/1999-03-02/loose.jpg")), Data("loose".utf8))
         XCTAssertEqual(try Data(contentsOf: readme), Data("readme".utf8))
         XCTAssertEqual(try Data(contentsOf: shelved), Data("shelved".utf8))
@@ -500,7 +500,7 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(browser.displayFolder, "Photos/Photos 2023")
         XCTAssertEqual(
             browser.notice,
-            "Organized the first page, 1 photo. 1 went to a date folder. Moved 2 event folders into their year folders. 1 event folder was left because that name is already in the year folder."
+            "Organized the first page, 1 photo. 1 went to a date folder. Moved 3 event folders into their year folders."
         )
     }
 

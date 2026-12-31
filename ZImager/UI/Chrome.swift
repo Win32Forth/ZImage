@@ -6747,6 +6747,8 @@ struct Chrome: View {
                                 folderColumnRule
                                 DiskMoveFolderPanel(model: model)
                                 folderColumnRule
+                                diskGeometryPanel
+                                folderColumnRule
                                 MergePhotosPanel(
                                     firstName: model.mergeFolderPair()?.first,
                                     secondName: model.mergeFolderPair()?.second,
@@ -6817,6 +6819,10 @@ struct Chrome: View {
                                 Rectangle()
                                     .fill(ChromePalette.hairline)
                                     .frame(height: 1)
+                                serverGeometryPanel
+                                Rectangle()
+                                    .fill(ChromePalette.hairline)
+                                    .frame(height: 1)
                                 MergePhotosPanel(
                                     firstName: browser.mergeFolderPair()?.first,
                                     secondName: browser.mergeFolderPair()?.second,
@@ -6872,6 +6878,11 @@ struct Chrome: View {
                                     enabled: true,
                                     build: { Task { await browser.buildMissingFolderPreviews() } }
                                 )
+                            } else {
+                                Rectangle()
+                                    .fill(ChromePalette.hairline)
+                                    .frame(height: 1)
+                                serverGeometryPanel
                             }
                             }
                             }
@@ -7097,6 +7108,22 @@ struct Chrome: View {
         model.flip(files: picked.files, horizontal: horizontal, catalog: picked.catalog)
     }
 
+    private var serverGeometryPanel: some View {
+        FolderGeometryPanel(
+            enabled: !browser.rotatableStills(in: serverRotatePool).isEmpty && !model.folderRotateBusy,
+            rotate: { rotateServerSelection(clockwise: $0) },
+            flip: { flipServerSelection(horizontal: $0) }
+        )
+    }
+
+    private var diskGeometryPanel: some View {
+        FolderGeometryPanel(
+            enabled: model.canRotateFolderSelection,
+            rotate: { model.rotateFolderSelection(clockwise: $0) },
+            flip: { model.flipFolderSelection(horizontal: $0) }
+        )
+    }
+
     private func exportServerSelection() {
         var files: [URL] = []
         for asset in browser.rotatableStills(in: serverRotatePool) {
@@ -7119,69 +7146,42 @@ struct Chrome: View {
         model.pasteLibraryStills(browser.rotatableStills(in: serverRotatePool)) { browser.fileURL(for: $0) }
     }
 
-    /// Rotate sits beside the Folder/Image tabs in both views. Paste settings, Export, and Print are Folder only.
-    private func rotateButtons(
+    /// Paste settings, Export, and Print sit at the right of the Folder row, beside the Images and Status tabs.
+    private func folderFileButtons(
         enabled: Bool,
-        showPaste: Bool,
-        perform: @escaping (Bool) -> Void,
         paste: @escaping () -> Void,
         export: @escaping () -> Void,
-        printPhotos: @escaping () -> Void,
-        flip: @escaping (Bool) -> Void
+        printPhotos: @escaping () -> Void
     ) -> some View {
-        let leftHelp = showPaste
-            ? "Turns the selected photos a quarter turn to the left, saves their settings, and rebuilds their previews."
-            : "Turns this photo a quarter turn to the left, saves its settings, and rebuilds its preview."
-        let rightHelp = showPaste
-            ? "Turns the selected photos a quarter turn to the right, saves their settings, and rebuilds their previews."
-            : "Turns this photo a quarter turn to the right, saves its settings, and rebuilds its preview."
-        return HStack(spacing: 8) {
-            Button("Rotate left") { perform(false) }
+        HStack(spacing: 8) {
+            Button("Paste settings") { paste() }
                 .buttonStyle(LibraryPushButtonStyle())
-                .disabled(!enabled)
-                .accessibilityIdentifier("Rotate left")
-                .help(leftHelp)
-            Button("Rotate right") { perform(true) }
+                .disabled(!model.hasCopiedSettings || !enabled)
+                .accessibilityIdentifier("Folder paste settings")
+                .help("Applies the copied Tone and Geometry settings to the selected photos, saves them, and rebuilds their previews.")
+            Button("Export") { export() }
                 .buttonStyle(LibraryPushButtonStyle())
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(!enabled)
-                .accessibilityIdentifier("Rotate right")
-                .help(rightHelp)
-            if showPaste {
-                Button("Flip left/right") { flip(true) }
-                    .buttonStyle(LibraryPushButtonStyle())
-                    .disabled(!enabled)
-                    .accessibilityIdentifier("Flip left/right")
-                    .help("Mirrors the left and right edges of the selected photos, saves their settings, and rebuilds their previews.")
-                Button("Flip top/bottom") { flip(false) }
-                    .buttonStyle(LibraryPushButtonStyle())
-                    .disabled(!enabled)
-                    .accessibilityIdentifier("Flip top/bottom")
-                    .help("Mirrors the top and bottom edges of the selected photos, saves their settings, and rebuilds their previews.")
-                Button("Paste settings") { paste() }
-                    .buttonStyle(LibraryPushButtonStyle())
-                    .disabled(!model.hasCopiedSettings || !enabled)
-                    .accessibilityIdentifier("Folder paste settings")
-                    .help("Applies the copied Tone and Geometry settings to the selected photos, saves them, and rebuilds their previews.")
-                Button("Export") { export() }
-                    .buttonStyle(LibraryPushButtonStyle())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(!enabled)
-                    .accessibilityIdentifier("Folder export")
-                    .help("Writes a new file for each selected photo. The original photos are not changed.")
-                Button("Print") { printPhotos() }
-                    .buttonStyle(LibraryPushButtonStyle())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(!enabled)
-                    .accessibilityIdentifier("Folder print")
-                    .help("Prints each selected photo.")
-            }
-            if let note = model.folderRotateNote {
-                Text(note)
-                    .font(.system(size: 13))
-                    .foregroundStyle(ChromePalette.ink)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("Rotate status")
-            }
+                .accessibilityIdentifier("Folder export")
+                .help("Writes a new file for each selected photo. The original photos are not changed.")
+            Button("Print") { printPhotos() }
+                .buttonStyle(LibraryPushButtonStyle())
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!enabled)
+                .accessibilityIdentifier("Folder print")
+                .help("Prints each selected photo.")
+        }
+    }
+
+    @ViewBuilder
+    private var rotateStatus: some View {
+        if let note = model.folderRotateNote {
+            Text(note)
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .lineLimit(2)
+                .accessibilityIdentifier("Rotate status")
         }
     }
 
@@ -7761,28 +7761,7 @@ struct Chrome: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 280)
                 .accessibilityIdentifier("Library tabs")
-                rotateButtons(
-                    enabled: !browser.isMirror && (serverShowsFolder
-                        ? !browser.rotatableStills(in: serverRotatePool).isEmpty && !model.folderRotateBusy
-                        : model.proxy != nil && !model.showsPDFPicker && !model.folderRotateBusy),
-                    showPaste: serverShowsFolder && !browser.isMirror
-                ) { clockwise in
-                    if serverShowsFolder {
-                        rotateServerSelection(clockwise: clockwise)
-                    } else if clockwise {
-                        model.rotateClockwise()
-                    } else {
-                        model.rotateCounterclockwise()
-                    }
-                } paste: {
-                    pasteServerSelection()
-                } export: {
-                    exportServerSelection()
-                } printPhotos: {
-                    printServerSelection()
-                } flip: { horizontal in
-                    flipServerSelection(horizontal: horizontal)
-                }
+                rotateStatus
                 if serverShowsFolder, (librarySection ?? "Photos") != "Photos", let note = browser.notice, !note.isEmpty {
                     Text(note)
                         .font(.system(size: 13))
@@ -7800,7 +7779,14 @@ struct Chrome: View {
                         .accessibilityIdentifier("Library notice")
                 }
             } trailing: {
-                if showsImage {
+                if serverShowsFolder, !browser.isMirror {
+                    folderFileButtons(
+                        enabled: !browser.rotatableStills(in: serverRotatePool).isEmpty && !model.folderRotateBusy,
+                        paste: { pasteServerSelection() },
+                        export: { exportServerSelection() },
+                        printPhotos: { printServerSelection() }
+                    )
+                } else if showsImage {
                     imageActions
                 }
             }
@@ -7914,31 +7900,16 @@ struct Chrome: View {
                 .pickerStyle(.segmented)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier("Editor tabs")
-                rotateButtons(
-                    enabled: model.showsFolderGrid
-                        ? model.canRotateFolderSelection
-                        : model.proxy != nil && !model.showsPDFPicker && !model.folderRotateBusy,
-                    showPaste: model.showsFolderGrid
-                ) { clockwise in
-                    if model.showsFolderGrid {
-                        model.rotateFolderSelection(clockwise: clockwise)
-                    } else if clockwise {
-                        model.rotateClockwise()
-                    } else {
-                        model.rotateCounterclockwise()
-                    }
-                } paste: {
-                    model.pasteFolderSelection()
-                } export: {
-                    model.beginFolderExport(files: model.exportableFolderFiles())
-                } printPhotos: {
-                    model.printFolderFiles(model.exportableFolderFiles())
-                } flip: { horizontal in
-                    model.flipFolderSelection(horizontal: horizontal)
-                }
-                .padding(.leading, 18)
+                rotateStatus
             } trailing: {
-                if !model.showsFolderGrid {
+                if model.showsFolderGrid {
+                    folderFileButtons(
+                        enabled: model.canRotateFolderSelection,
+                        paste: { model.pasteFolderSelection() },
+                        export: { model.beginFolderExport(files: model.exportableFolderFiles()) },
+                        printPhotos: { model.printFolderFiles(model.exportableFolderFiles()) }
+                    )
+                } else {
                     imageActions
                 }
             }

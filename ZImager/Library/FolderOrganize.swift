@@ -132,10 +132,12 @@ nonisolated enum FolderOrganize {
         return !name.dropFirst(marker.count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// A dated event folder. The date is `YYYY-MM-DD` or eight digits. The destination is `Photos/YYYY/` plus the standard name.
+    /// A dated event folder. The date is `YYYY-MM-DD`, eight digits, or a date with a one-digit month or day.
+    /// The destination is `Photos/YYYY/` plus `YYYY-MM-DD` and the event name. A one-digit month or day is written as two digits.
     /// A plain `YYYY-MM-DD` and `YYYY-MM-DD Video` are not event folders. Those stay on the photo and video path.
-    /// `100_PANA`, and any other whole `digits_PANA` token after the date, is dropped. An underscore after the date becomes a space.
-    /// The rest of the event name is kept. A hyphen is kept unless it only introduces that camera token.
+    /// A leading camera-card token is dropped. That is `IMAGES`, or three digits, an optional underscore, and a card name such as `PANA`, `SIGMA`, `FUJI`, `SONY`, `MSDCF`, `OLYMP`, or `NCD60`.
+    /// An underscore after the date becomes a space. The rest of the event name is kept.
+    /// A hyphen is kept unless it only introduces that camera token.
     struct EventFolder: Equatable, Sendable {
         var day: Day
         var name: String
@@ -156,10 +158,60 @@ nonisolated enum FolderOrganize {
     static func eventFolder(named raw: String) -> EventFolder? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !name.contains("/") else { return nil }
-        if name.count >= 10, dashedDate(name) {
-            return event(name: name, width: 10, compact: false)
+        guard let head = leadingDate(name) else { return nil }
+        let rest = String(name.dropFirst(head.width))
+        guard let title = eventTitle(rest) else { return nil }
+        if head.canonical, title.isEmpty || title == "Video" { return nil }
+        let folderName = title.isEmpty ? head.day.dateName : head.day.dateName + " " + title
+        return EventFolder(day: head.day, name: folderName)
+    }
+
+    /// The destination from the Organize that removed only `digits_PANA`.
+    private static func legacyEventFolder(named raw: String) -> EventFolder? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        guard let head = leadingDate(name) else { return nil }
+        let rest = String(name.dropFirst(head.width))
+        guard let title = legacyTitle(rest) else { return nil }
+        if head.canonical, title.isEmpty || title == "Video" { return nil }
+        let folderName = title.isEmpty ? head.day.dateName : head.day.dateName + " " + title
+        return EventFolder(day: head.day, name: folderName)
+    }
+
+    /// Empty means the folder name is the plain day. Nil means this is not an event folder.
+    /// A `digits_PANA` token is removed. Other card tokens stay, matching the previous Organize.
+    private static func legacyTitle(_ rest: String) -> String? {
+        if rest.isEmpty { return "" }
+        var body = rest
+        if body.hasPrefix("-") {
+            body.removeFirst()
+            guard let token = panaTokenLength(body) else { return nil }
+            body = String(body.dropFirst(token))
+            guard body.isEmpty || body.hasPrefix(" ") || body.hasPrefix("_") else { return nil }
+            return stripDateSeparators(body)
         }
-        return event(name: name, width: 8, compact: true)
+        guard body.hasPrefix(" ") || body.hasPrefix("_") else { return nil }
+        body = stripDateSeparators(body)
+        if let token = panaTokenLength(body) {
+            body = stripDateSeparators(String(body.dropFirst(token)))
+        }
+        return body
+    }
+
+    /// `100_PANA` at the start of the text. The count stops before the space or underscore that follows it.
+    private static func panaTokenLength(_ body: String) -> Int? {
+        var index = body.startIndex
+        var digits = 0
+        while index < body.endIndex, body[index].isASCII, body[index].isNumber {
+            digits += 1
+            index = body.index(after: index)
+        }
+        guard digits > 0 else { return nil }
+        let mark = "_PANA"
+        guard body[index...].hasPrefix(mark) else { return nil }
+        let after = body.index(index, offsetBy: mark.count)
+        if after < body.endIndex, body[after] != " " { return nil }
+        return body.distance(from: body.startIndex, to: after)
     }
 
     /// Where Organize put this file when it renamed the event folder. The file name stays.
@@ -179,15 +231,36 @@ nonisolated enum FolderOrganize {
     }
 
     /// The catalog path when that file is still there. Otherwise the Organize destination, when that file is there.
+    /// A folder renamed by an older Organize, which kept a card token other than `digits_PANA`, is used when the new name is not on disk yet.
     static func readableRelative(_ relative: String, exists: (String) -> Bool) -> String {
         if exists(relative) { return relative }
-        for candidate in organizedRelatives(relative) where exists(candidate) {
+        let organized = organizedRelatives(relative)
+        for candidate in organized where exists(candidate) {
+            return candidate
+        }
+        for candidate in legacyRelatives(relative) where !organized.contains(candidate) && exists(candidate) {
             return candidate
         }
         return relative
     }
 
-    /// Moves the directory onto `Photos/YYYY/`. A name already there is left alone. Nothing inside the directory is opened.
+    /// The name an older Organize wrote: the date is standard, and only a `digits_PANA` token is removed.
+    private static func legacyRelatives(_ relative: String) -> [String] {
+        let parts = relative.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return [] }
+        var found: [String] = []
+        for index in 0..<(parts.count - 1) {
+            guard let event = legacyEventFolder(named: parts[index]) else { continue }
+            let rest = parts[(index + 1)...].joined(separator: "/")
+            let candidate = event.relative + "/" + rest
+            guard candidate != relative, !found.contains(candidate) else { continue }
+            found.append(candidate)
+        }
+        return found
+    }
+
+    /// Moves the directory onto `Photos/YYYY/`. A name already there receives this folder's contents, and this folder is removed.
+    /// A file name already in that folder gains `-2`. A folder with the same name is merged the same way.
     static func placeEventDirectory(libraryRoot: URL, relative: String) -> EventDirectoryMove {
         guard allows(relative) else { return .failed }
         let folderName = (relative as NSString).lastPathComponent
@@ -204,13 +277,123 @@ nonisolated enum FolderOrganize {
         guard parentURL.path.hasPrefix(rootPrefix) else { return .failed }
         if !ensureYearFolder(parentURL) { return .failed }
         let destURL = parentURL.appendingPathComponent(event.name, isDirectory: true)
-        if FileManager.default.fileExists(atPath: destURL.path) { return .blocked }
+        var destIsDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: destURL.path, isDirectory: &destIsDirectory) {
+            guard destIsDirectory.boolValue else { return .failed }
+            var renamed: [(String, String)] = []
+            guard mergeEventContents(
+                from: sourceURL,
+                to: destURL,
+                sourceRel: relative,
+                destRel: destination,
+                renamed: &renamed
+            ) else { return .failed }
+            if !renamed.isEmpty {
+                LibraryRelocation.remember(
+                    from: renamed.map(\.0),
+                    to: renamed.map(\.1),
+                    root: libraryRoot
+                )
+            }
+            return .moved(from: relative, to: destination)
+        }
         do {
             try FileManager.default.moveItem(at: sourceURL, to: destURL)
             return .moved(from: relative, to: destination)
         } catch {
             return .failed
         }
+    }
+
+    /// Moves each child into the destination. A directory that is already there is merged. The emptied source is removed.
+    private static func mergeEventContents(
+        from source: URL,
+        to dest: URL,
+        sourceRel: String,
+        destRel: String,
+        renamed: inout [(String, String)]
+    ) -> Bool {
+        let children: [URL]
+        do {
+            children = try FileManager.default.contentsOfDirectory(
+                at: source,
+                includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey],
+                options: []
+            )
+        } catch {
+            return false
+        }
+        for child in children {
+            let name = child.lastPathComponent
+            guard name != ".", name != ".." else { continue }
+            let values = try? child.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            let link = values?.isSymbolicLink == true
+            let directory = values?.isDirectory == true && !link
+            let childRel = sourceRel + "/" + name
+            if directory {
+                let destChild = dest.appendingPathComponent(name, isDirectory: true)
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: destChild.path, isDirectory: &isDirectory) {
+                    guard isDirectory.boolValue else { return false }
+                    if !mergeEventContents(
+                        from: child,
+                        to: destChild,
+                        sourceRel: childRel,
+                        destRel: destRel + "/" + name,
+                        renamed: &renamed
+                    ) {
+                        return false
+                    }
+                } else {
+                    do {
+                        try FileManager.default.moveItem(at: child, to: destChild)
+                    } catch {
+                        return false
+                    }
+                }
+            } else {
+                guard let claimed = claimMergedFile(directory: dest, fileName: name) else { return false }
+                do {
+                    try FileManager.default.moveItem(at: child, to: claimed)
+                } catch {
+                    return false
+                }
+                if claimed.lastPathComponent != name {
+                    renamed.append((childRel, destRel + "/" + claimed.lastPathComponent))
+                }
+            }
+        }
+        do {
+            let left = try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+            if left.isEmpty {
+                try FileManager.default.removeItem(at: source)
+            }
+        } catch {
+            return false
+        }
+        return !FileManager.default.fileExists(atPath: source.path)
+    }
+
+    /// The same name when it is free. The next free name is `photo-2.jpg`, then `photo-3.jpg`.
+    private static func claimMergedFile(directory: URL, fileName: String) -> URL? {
+        guard fileName != ".", fileName != "..", !fileName.contains("/") else { return nil }
+        let ext = (fileName as NSString).pathExtension
+        let stem = (fileName as NSString).deletingPathExtension
+        for number in 1..<1000 {
+            let name: String
+            if number == 1 {
+                name = fileName
+            } else if ext.isEmpty {
+                name = "\(stem)-\(number)"
+            } else {
+                name = "\(stem)-\(number).\(ext)"
+            }
+            let candidate = directory.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
     }
 
     /// A real directory under the library. A symbolic link is not a source.
@@ -246,29 +429,64 @@ nonisolated enum FolderOrganize {
         }
     }
 
-    private static func dashedDate(_ name: String) -> Bool {
-        let fourth = name.index(name.startIndex, offsetBy: 4)
-        let seventh = name.index(name.startIndex, offsetBy: 7)
-        return name[fourth] == "-" && name[seventh] == "-"
+    private struct DateHead {
+        var day: Day
+        var width: Int
+        /// `YYYY-MM-DD` already. A one-digit month or day, or eight digits, is not canonical.
+        var canonical: Bool
     }
 
-    private static func event(name: String, width: Int, compact: Bool) -> EventFolder? {
-        guard name.count >= width else { return nil }
-        let head = String(name.prefix(width))
-        let day: Day?
-        if compact {
-            guard head.count == 8, head.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-            let dashed = "\(head.prefix(4))-\(head.dropFirst(4).prefix(2))-\(head.suffix(2))"
-            day = parse(dashed)
-        } else {
-            day = parse(head)
+    /// The date at the start of a folder name. A one-digit month or day is accepted. The next character is a boundary.
+    private static func leadingDate(_ name: String) -> DateHead? {
+        if let dashed = dashedHead(name) { return dashed }
+        return compactHead(name)
+    }
+
+    private static func dashedHead(_ name: String) -> DateHead? {
+        let chars = Array(name)
+        guard chars.count >= 8 else { return nil }
+        guard chars[0].isNumber, chars[1].isNumber, chars[2].isNumber, chars[3].isNumber else { return nil }
+        guard chars[4] == "-" else { return nil }
+        var index = 5
+        guard index < chars.count, chars[index].isNumber else { return nil }
+        var monthDigits = String(chars[index])
+        index += 1
+        if index < chars.count, chars[index].isNumber {
+            monthDigits.append(chars[index])
+            index += 1
         }
-        guard let day else { return nil }
-        if !compact, name == day.dateName || name == day.dateName + " Video" { return nil }
-        let rest = String(name.dropFirst(width))
-        guard let title = eventTitle(rest) else { return nil }
-        let folderName = title.isEmpty ? day.dateName : day.dateName + " " + title
-        return EventFolder(day: day, name: folderName)
+        guard index < chars.count, chars[index] == "-" else { return nil }
+        index += 1
+        guard index < chars.count, chars[index].isNumber else { return nil }
+        var dayDigits = String(chars[index])
+        index += 1
+        if index < chars.count, chars[index].isNumber {
+            dayDigits.append(chars[index])
+            index += 1
+        }
+        if index < chars.count {
+            let next = chars[index]
+            guard next == " " || next == "_" || next == "-" else { return nil }
+        }
+        guard let year = Int(String(chars[0...3])), let month = Int(monthDigits), let day = Int(dayDigits) else {
+            return nil
+        }
+        guard let parsed = parse(String(format: "%04d-%02d-%02d", year, month, day)) else { return nil }
+        let canonical = monthDigits.count == 2 && dayDigits.count == 2
+        return DateHead(day: parsed, width: index, canonical: canonical)
+    }
+
+    private static func compactHead(_ name: String) -> DateHead? {
+        guard name.count >= 8 else { return nil }
+        let head = name.prefix(8)
+        guard head.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        if name.count > 8 {
+            let next = name[name.index(name.startIndex, offsetBy: 8)]
+            guard next == " " || next == "_" || next == "-" else { return nil }
+        }
+        let dashed = "\(head.prefix(4))-\(head.dropFirst(4).prefix(2))-\(head.suffix(2))"
+        guard let day = parse(dashed) else { return nil }
+        return DateHead(day: day, width: 8, canonical: false)
     }
 
     /// Empty means the folder name is the plain day. Nil means this is not an event folder.
@@ -279,31 +497,57 @@ nonisolated enum FolderOrganize {
             body.removeFirst()
             guard let token = cameraTokenLength(body) else { return nil }
             body = String(body.dropFirst(token))
-            guard body.isEmpty || body.hasPrefix(" ") else { return nil }
+            body = stripLeadingCameraTokens(body)
+            guard body.isEmpty || body.hasPrefix(" ") || body.hasPrefix("_") else { return nil }
             return stripDateSeparators(body)
         }
         guard body.hasPrefix(" ") || body.hasPrefix("_") else { return nil }
-        body = stripDateSeparators(body)
-        if let token = cameraTokenLength(body) {
+        return stripLeadingCameraTokens(stripDateSeparators(body))
+    }
+
+    /// Drops a camera-card token at the start, then another one that the first token uncovered.
+    private static func stripLeadingCameraTokens(_ text: String) -> String {
+        var body = text
+        while let token = cameraTokenLength(body) {
             body = stripDateSeparators(String(body.dropFirst(token)))
         }
         return body
     }
 
-    /// `100_PANA` at the start of the text. The count stops before the space that follows it.
+    /// `IMAGES`, or three digits, an optional underscore, and an uppercase card name. The count stops at the boundary after it.
     private static func cameraTokenLength(_ body: String) -> Int? {
-        var index = body.startIndex
-        var digits = 0
-        while index < body.endIndex, body[index].isASCII, body[index].isNumber {
-            digits += 1
+        if body.hasPrefix("IMAGES"), tokenBoundary(body, offset: 6) {
+            return 6
+        }
+        guard body.count >= 5 else { return nil }
+        let digits = body.prefix(3)
+        guard digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        var index = body.index(body.startIndex, offsetBy: 3)
+        if body[index] == "_" {
+            index = body.index(after: index)
+            guard index < body.endIndex else { return nil }
+        }
+        guard body[index].isASCII, body[index].isUppercase else { return nil }
+        let brandStart = index
+        while index < body.endIndex {
+            let character = body[index]
+            guard character.isASCII, character.isUppercase || character.isNumber else { break }
             index = body.index(after: index)
         }
-        guard digits > 0 else { return nil }
-        let mark = "_PANA"
-        guard body[index...].hasPrefix(mark) else { return nil }
-        let after = body.index(index, offsetBy: mark.count)
-        if after < body.endIndex, body[after] != " " { return nil }
-        return body.distance(from: body.startIndex, to: after)
+        guard body.distance(from: brandStart, to: index) >= 3 else { return nil }
+        guard tokenBoundary(body, at: index) else { return nil }
+        return body.distance(from: body.startIndex, to: index)
+    }
+
+    private static func tokenBoundary(_ body: String, offset: Int) -> Bool {
+        guard let index = body.index(body.startIndex, offsetBy: offset, limitedBy: body.endIndex) else { return false }
+        return tokenBoundary(body, at: index)
+    }
+
+    private static func tokenBoundary(_ body: String, at index: String.Index) -> Bool {
+        if index == body.endIndex { return true }
+        let character = body[index]
+        return character == " " || character == "_"
     }
 
     private static func stripDateSeparators(_ text: String) -> String {

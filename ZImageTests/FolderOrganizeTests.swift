@@ -244,8 +244,23 @@ final class FolderOrganizeTests: XCTestCase {
         XCTAssertEqual(name("20231128 _whitmyer pan"), "2023-11-28 whitmyer pan")
         XCTAssertEqual(name("20231225_from 1970s"), "2023-12-25 from 1970s")
         XCTAssertEqual(name("20231118_101_PANA Test"), "2023-11-18 Test")
-        XCTAssertEqual(name("20231214_100_SONY Test"), "2023-12-14 100_SONY Test")
+        XCTAssertEqual(name("20231214_100_SONY Test"), "2023-12-14 Test")
         XCTAssertEqual(name("20231118_100_PANA"), "2023-11-18")
+        XCTAssertEqual(name("20100414_100SIGMA pond"), "2010-04-14 pond")
+        XCTAssertEqual(name("2013-1-5 IMAGES picnic"), "2013-01-05 picnic")
+        XCTAssertEqual(name("2013-01-5_100NCD60"), "2013-01-05")
+        XCTAssertEqual(name("2013-1-05 100_FUJI"), "2013-01-05")
+        XCTAssertEqual(name("2013-11-5 108_FUJI day"), "2013-11-05 day")
+        XCTAssertEqual(name("2013-5-15_100MSDCF"), "2013-05-15")
+        XCTAssertEqual(name("2013-5-6_101MSDCF"), "2013-05-06")
+        XCTAssertEqual(name("2013-5-6 101OLYMP"), "2013-05-06")
+        XCTAssertEqual(name("2013-5-6_101_FUJI"), "2013-05-06")
+        XCTAssertEqual(name("2013-5-6 107_PANA"), "2013-05-06")
+        XCTAssertEqual(name("2013-5-6_100_PANA_IMAGES picnic"), "2013-05-06 picnic")
+        XCTAssertEqual(name("2013-1-5 Video"), "2013-01-05 Video")
+        XCTAssertEqual(name("2013-1-5"), "2013-01-05")
+        XCTAssertEqual(name("2013-01-5"), "2013-01-05")
+        XCTAssertEqual(name("2013-1-05"), "2013-01-05")
         XCTAssertNil(name("2013"))
         XCTAssertNil(name("2024"))
         XCTAssertNil(name("2023-01-01"))
@@ -259,17 +274,26 @@ final class FolderOrganizeTests: XCTestCase {
         )
         XCTAssertEqual(
             FolderOrganize.organizedRelatives("Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR.hdr"),
-            ["Photos/2010/2010-04-14 100SIGMA pond/SDIM1041_2_3HDR.hdr"]
+            ["Photos/2010/2010-04-14 pond/SDIM1041_2_3HDR.hdr"]
         )
         XCTAssertEqual(
             FolderOrganize.organizedRelatives("Photos/Photos 2023/20231225_from 1970s/inside/a.jpg"),
             ["Photos/2023/2023-12-25 from 1970s/inside/a.jpg"]
         )
-        XCTAssertTrue(FolderOrganize.organizedRelatives("Photos/2010/2010-04-14 100SIGMA pond/a.jpg").isEmpty)
+        XCTAssertEqual(
+            FolderOrganize.organizedRelatives("Photos/2010/2010-04-14 100SIGMA pond/a.jpg"),
+            ["Photos/2010/2010-04-14 pond/a.jpg"]
+        )
+        XCTAssertEqual(
+            FolderOrganize.organizedRelatives("Photos/2013/2013-1-5 IMAGES picnic/a.jpg"),
+            ["Photos/2013/2013-01-05 picnic/a.jpg"]
+        )
         let stored = "Photos/2010/20100414_100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg"
-        let moved = "Photos/2010/2010-04-14 100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg"
+        let moved = "Photos/2010/2010-04-14 pond/SDIM1041_2_3HDR_tonemapped.jpg"
+        let legacy = "Photos/2010/2010-04-14 100SIGMA pond/SDIM1041_2_3HDR_tonemapped.jpg"
         XCTAssertEqual(FolderOrganize.readableRelative(stored) { $0 == stored }, stored)
         XCTAssertEqual(FolderOrganize.readableRelative(stored) { $0 == moved }, moved)
+        XCTAssertEqual(FolderOrganize.readableRelative(stored) { $0 == legacy }, legacy)
         XCTAssertEqual(FolderOrganize.readableRelative(stored) { _ in false }, stored)
     }
 
@@ -298,16 +322,27 @@ final class FolderOrganizeTests: XCTestCase {
             .stayed
         )
         let parked = root.appendingPathComponent("Photos/2023/2023-12-14 NightShot", isDirectory: true)
-        try FileManager.default.createDirectory(at: parked, withIntermediateDirectories: true)
+        let parkedNested = parked.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: parkedNested, withIntermediateDirectories: true)
         try Data("there".utf8).write(to: parked.appendingPathComponent("keep.jpg"))
+        try Data("inside".utf8).write(to: parkedNested.appendingPathComponent("keep.jpg"))
         let blockedDir = root.appendingPathComponent("Photos/Photos 2023/20231214_NightShot/nested", isDirectory: true)
         try FileManager.default.createDirectory(at: blockedDir, withIntermediateDirectories: true)
         let stayed = blockedDir.appendingPathComponent("stay.jpg")
         try Data("source".utf8).write(to: stayed)
+        try Data("clash".utf8).write(to: blockedDir.appendingPathComponent("keep.jpg"))
+        try Data("top".utf8).write(to: root.appendingPathComponent("Photos/Photos 2023/20231214_NightShot/keep.jpg"))
         let blocked = "Photos/Photos 2023/20231214_NightShot"
-        XCTAssertEqual(FolderOrganize.placeEventDirectory(libraryRoot: root, relative: blocked), .blocked)
-        XCTAssertEqual(try Data(contentsOf: stayed), Data("source".utf8))
+        XCTAssertEqual(
+            FolderOrganize.placeEventDirectory(libraryRoot: root, relative: blocked),
+            .moved(from: blocked, to: "Photos/2023/2023-12-14 NightShot")
+        )
+        XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("nested/stay.jpg")), Data("source".utf8))
         XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("keep.jpg")), Data("there".utf8))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: parked.appendingPathComponent("stay.jpg").path))
+        XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("keep-2.jpg")), Data("top".utf8))
+        XCTAssertEqual(try Data(contentsOf: parkedNested.appendingPathComponent("keep.jpg")), Data("inside".utf8))
+        XCTAssertEqual(try Data(contentsOf: parkedNested.appendingPathComponent("keep-2.jpg")), Data("clash".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stayed.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path))
     }
 }

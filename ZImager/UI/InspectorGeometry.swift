@@ -23,6 +23,12 @@ struct InspectorGeometry: View {
                             .accessibilityAddTraits(model.canvasTool == .horizon ? .isSelected : [])
                             .help("Two clicks level a horizon. Click Horizon again to leave.")
                     }
+                    HStack(spacing: 8) {
+                        Button("Flip left/right") { model.flipLeftRight() }
+                            .help("Mirrors the left and right edges of the picture on screen. The same command puts them back.")
+                        Button("Flip top/bottom") { model.flipTopBottom() }
+                            .help("Mirrors the top and bottom edges of the picture on screen. The same command puts them back.")
+                    }
                     slider("Straighten", value: model.draftGeometry.straightenDegrees, range: -45...45, readout: String(format: "%+.1f°", model.draftGeometry.straightenDegrees)) { value in
                         model.nudgeGeometry("Straighten") { $0.straightenDegrees = value }
                     }

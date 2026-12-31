@@ -2703,8 +2703,9 @@ final class LibraryBrowser {
     /// Yes does that too when the open folder has no photos of its own, and then stops after 200 files.
     /// Photos/_Duplicates and Photos/_Removed are not entered.
     /// A dated event folder moves as one directory into Photos/YYYY. Its files and subfolders stay as they are.
-    /// The name becomes YYYY-MM-DD and the event name. An underscore after the date becomes a space.
-    /// A camera token such as 100_PANA is removed. A name already in the year folder is left where it is.
+    /// The name becomes YYYY-MM-DD and the event name. A one-digit month or day becomes two digits.
+    /// An underscore after the date becomes a space. A camera-card token such as 100_PANA, 100SIGMA, or IMAGES is removed.
+    /// When that name is already in the year folder, the two folders become one. A file name already there gains -2.
     /// A photo with a capture date goes to Photos/YYYY/YYYY-MM-DD. A photo with no capture date uses its file date for that same folder.
     /// A photo with neither date goes to Photos/_Review. Organize of Photos/_Review uses the file date the same way.
     /// A dated video goes to Photos/YYYY/YYYY-MM-DD Video. A video with no date stays.
@@ -2952,8 +2953,8 @@ final class LibraryBrowser {
         var stopped = false
     }
 
-    /// Moves each dated event folder as one directory. Files and folders inside it are not opened.
-    /// A destination that already exists is left alone. The open folder follows when it is the folder that moved.
+    /// Moves each dated event folder as one directory. Files and folders inside it keep their names.
+    /// A destination that already exists receives this folder's contents. The open folder follows when it is the folder that moved.
     private func moveEventFolders(_ relatives: [String], done: Int, total: Int) async -> EventMoveCounts {
         var counts = EventMoveCounts()
         var paths: [String] = []
