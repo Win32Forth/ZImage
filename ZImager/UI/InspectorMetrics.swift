@@ -39,25 +39,53 @@ struct InspectorControlHeight: Layout {
 }
 
 /// Name, then the slider, then the readout. Names share one right edge.
+/// A click on the name subtracts 0.1. A click on the readout adds 0.1.
 struct InspectorFieldRow<Control: View>: View {
     var title: String
     var readout: String
+    var value: Double
+    var range: ClosedRange<Double>
+    var onStep: (Double) -> Void
     @ViewBuilder var control: () -> Control
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(ChromePalette.ink)
-                .lineLimit(1)
-                .frame(width: InspectorMetrics.nameColumn, alignment: .trailing)
+            stepButton(title, delta: -SliderStep.amount, readout: false, ink: ChromePalette.ink, help: "Lowers \(title) by 0.1.", identifier: "\(title) down")
             control()
-            Text(readout)
-                .font(.system(size: 13))
-                .foregroundStyle(ChromePalette.muted)
-                .monospacedDigit()
+            stepButton(readout, delta: SliderStep.amount, readout: true, ink: ChromePalette.muted, help: "Raises \(title) by 0.1.", identifier: "\(title) up")
+        }
+    }
+
+    private func stepButton(_ label: String, delta: Double, readout: Bool, ink: Color, help: String, identifier: String) -> some View {
+        Button {
+            let next = SliderStep.stepped(value, by: delta, in: range)
+            guard abs(next - value) > 0.000_000_1 else { return }
+            onStep(next)
+        } label: {
+            stepLabel(label, readout: readout, ink: ink)
                 .lineLimit(1)
-                .frame(width: InspectorMetrics.readoutColumn, alignment: .trailing)
+                .frame(
+                    width: readout ? InspectorMetrics.readoutColumn : InspectorMetrics.nameColumn,
+                    alignment: .trailing
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(delta > 0 ? "Raise \(title)" : "Lower \(title)")
+        .accessibilityIdentifier(identifier)
+    }
+
+    @ViewBuilder
+    private func stepLabel(_ label: String, readout: Bool, ink: Color) -> some View {
+        if readout {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(ink)
+                .monospacedDigit()
+        } else {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(ink)
         }
     }
 }

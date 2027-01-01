@@ -50,7 +50,13 @@ struct InspectorTouchup: View {
                     .foregroundStyle(ChromePalette.muted)
                     .accessibilityIdentifier("Spots left")
             }
-            InspectorFieldRow(title: "Size", readout: "\(Int(model.touchupBrushDiameter.rounded())) px") {
+            InspectorFieldRow(
+                title: "Size",
+                readout: "\(Int(model.touchupBrushDiameter.rounded())) px",
+                value: model.touchupBrushDiameter,
+                range: 8...200,
+                onStep: { model.touchupBrushDiameter = $0 }
+            ) {
                 InspectorSlider(
                     value: model.touchupBrushDiameter,
                     range: 8...200,
@@ -59,10 +65,10 @@ struct InspectorTouchup: View {
                     onReset: { model.touchupBrushDiameter = 48 }
                 )
                 .inspectorControlHeight()
-                .disabled(model.proxy == nil)
                 .accessibilityLabel("Touchup size")
                 .help("Diameter of the Spot and Scratch circle. Double-click the knob to restore 48 px.")
             }
+            .disabled(model.proxy == nil)
             amountSlider("Dust", modelID: InpaintModel.dust)
             amountSlider("Scratches", modelID: InpaintModel.scratch)
             }
@@ -81,7 +87,17 @@ struct InspectorTouchup: View {
 
     private func amountSlider(_ title: String, modelID: String) -> some View {
         let value = model.touchupStrength(modelID: modelID)
-        return InspectorFieldRow(title: title, readout: "\(Int((value * 100).rounded()))%") {
+        return InspectorFieldRow(
+            title: title,
+            readout: "\(Int((value * 100).rounded()))%",
+            value: value,
+            range: 0...1,
+            onStep: { next in
+                model.beginTouchupStrength(modelID: modelID)
+                model.setTouchupStrength(modelID: modelID, next)
+                model.endTouchupStrength(modelID: modelID)
+            }
+        ) {
             InspectorSlider(
                 value: value,
                 range: 0...1,
@@ -96,9 +112,9 @@ struct InspectorTouchup: View {
                 onReset: { model.resetTouchupStrength(modelID: modelID) }
             )
             .inspectorControlHeight()
-            .disabled(!model.hasTouchup(modelID) || model.touchupBusy)
             .accessibilityLabel("\(title) amount")
             .help("Double-click the knob to restore the full repair.")
         }
+        .disabled(!model.hasTouchup(modelID) || model.touchupBusy)
     }
 }

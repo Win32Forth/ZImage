@@ -112,7 +112,7 @@ struct LibraryGrid: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
             } else if browser.rows.isEmpty && !browser.nameFilter.isEmpty {
-                Text("No photos match that name.")
+                Text("No photos match that name or folder.")
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

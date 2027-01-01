@@ -23,9 +23,19 @@ nonisolated enum ToneMaps {
         1 + slider
     }
 
-    /// Point 1 of the shared tone curve. Identity is `(0.25, 0.25)`.
-    static func blacksY(_ blacks: Double) -> Double {
-        min(0.5, max(0, 0.25 + 0.25 * blacks))
+    /// Display-tone black point. Only values below one quarter move. One quarter and above stay.
+    /// A negative slider sets the black point. A positive slider lifts black up to that quarter.
+    static func blacksDisplay(_ value: Double, blacks: Double) -> Double {
+        let toe = 0.25
+        if blacks == 0 || value >= toe { return value }
+        if blacks < 0 {
+            let point = min(toe, -blacks * toe)
+            if value <= point || point >= toe { return 0 }
+            return (value - point) / (toe - point) * toe
+        }
+        let lift = min(toe, 0.12 * blacks)
+        if value <= 0 { return lift }
+        return lift + (toe - lift) * (value / toe)
     }
 
     /// Point 3 of the shared tone curve. Identity is `(0.75, 0.75)`.
@@ -471,14 +481,17 @@ nonisolated enum TonePipeline {
                 "inputRadius": 0.0,
             ])
         }
-        if tone.whites != 0 || tone.blacks != 0 {
+        if tone.whites != 0 {
             image = applying("CIToneCurve", to: image, extent: extent, parameters: [
                 "inputPoint0": CIVector(x: 0, y: 0),
-                "inputPoint1": CIVector(x: 0.25, y: ToneMaps.blacksY(tone.blacks)),
+                "inputPoint1": CIVector(x: 0.25, y: 0.25),
                 "inputPoint2": CIVector(x: 0.5, y: 0.5),
                 "inputPoint3": CIVector(x: 0.75, y: ToneMaps.whitesY(tone.whites)),
                 "inputPoint4": CIVector(x: 1, y: 1),
             ])
+        }
+        if tone.blacks != 0 {
+            image = blackPoint(image, blacks: tone.blacks, extent: extent)
         }
         let contrast = ToneMaps.contrastInput(tone.contrast)
         let saturation = ToneMaps.saturationInput(tone.saturation)
@@ -593,6 +606,20 @@ nonisolated enum TonePipeline {
         }
         guard let output = filter.outputImage else { return image }
         return output.cropped(to: extent)
+    }
+
+    /// Black point in display tone, then back to linear light. The lookup covers the whole frame.
+    private static func blackPoint(_ image: CIImage, blacks: Double, extent: CGRect) -> CIImage {
+        let encoded = applying("CILinearToSRGBToneCurve", to: image, extent: extent, parameters: [:])
+        let lookup = BlacksLookup(blacks: blacks)
+        guard let mapped = try? ToneCurveKernel.apply(
+            withExtent: extent,
+            inputs: [encoded, lookup.image()],
+            arguments: lookup.arguments
+        ) else {
+            return image
+        }
+        return applying("CISRGBToneCurveToLinear", to: mapped.cropped(to: extent), extent: extent, parameters: [:])
     }
 
     /// Shadow, midtone, and highlight points in display tone, then back to linear light.
@@ -713,6 +740,41 @@ nonisolated enum TonePipeline {
             "inputCubeDimension": dimension,
             "inputCubeData": data,
         ])
+    }
+}
+
+/// 256 display-tone samples of the black point. Above 1 the value continues. Below 0 it stays on the new floor.
+nonisolated private struct BlacksLookup {
+    var arguments: [String: Any] {
+        [
+            "lowR": 0.0, "lowG": 0.0, "lowB": 0.0,
+            "highR": 1.0, "highG": 1.0, "highB": 1.0,
+        ]
+    }
+
+    private let blacks: Double
+
+    init(blacks: Double) {
+        self.blacks = blacks
+    }
+
+    func image() -> CIImage {
+        var pixels = [Float16](repeating: 0, count: 256 * 4)
+        for index in 0..<256 {
+            let mapped = Float16(ToneMaps.blacksDisplay(Double(index) / 255, blacks: blacks))
+            pixels[index * 4] = mapped
+            pixels[index * 4 + 1] = mapped
+            pixels[index * 4 + 2] = mapped
+            pixels[index * 4 + 3] = 1
+        }
+        let data = pixels.withUnsafeBytes { Data($0) }
+        return CIImage(
+            bitmapData: data,
+            bytesPerRow: 256 * MemoryLayout<Float16>.stride * 4,
+            size: CGSize(width: 256, height: 1),
+            format: .RGBAh,
+            colorSpace: TonePipeline.workingColorSpace
+        )
     }
 }
 

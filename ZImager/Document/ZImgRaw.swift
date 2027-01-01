@@ -349,6 +349,17 @@ nonisolated enum ZImgRaw {
         return data as Data
     }
 
+    /// The picture on screen, kept without JPEG compression. A JPEG moves near-black pixels back to black and near-white pixels off white.
+    static func pngData(from image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+
     private static func maskBlobs(in log: HistoryLog) -> [Data] {
         log.commands.compactMap { command in
             if case .addInpaint(let operation) = command, !operation.maskPNG.isEmpty {

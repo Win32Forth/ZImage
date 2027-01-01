@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// One click on a slider's name or its readout.
+enum SliderStep {
+    static let amount = 0.1
+
+    /// `delta` is added, then the result stays inside `range`.
+    static func stepped(_ value: Double, by delta: Double, in range: ClosedRange<Double>) -> Double {
+        let next = value + delta
+        if next < range.lowerBound { return range.lowerBound }
+        if next > range.upperBound { return range.upperBound }
+        return next
+    }
+}
+
 /// The middle of a slider track. A double-click on the knob returns the value here.
 enum SliderReset {
     static func middle(of range: ClosedRange<Double>) -> Double {

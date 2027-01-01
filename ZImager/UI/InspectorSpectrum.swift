@@ -9,9 +9,18 @@ struct InspectorSpectrum: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            InspectorPanelHeader(title: "Spectrum", collapsed: collapsed) {
-                collapsed.toggle()
-            }
+            InspectorPanelHeader(
+                title: "Spectrum",
+                collapsed: collapsed,
+                accessory: Toggle("Warnings", isOn: $model.showClippingWarnings)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChromePalette.ink)
+                    .fixedSize()
+                    .accessibilityIdentifier("Warnings")
+                    .help("Paints a clipped highlight bright red and a clipped shadow intense blue. Flatten and Export keep the photograph."),
+                toggle: { collapsed.toggle() }
+            )
             if !collapsed {
                 SpectrumWell(model: model, allowsEdits: allowsEdits)
                     .frame(height: 104)
@@ -22,6 +31,65 @@ struct InspectorSpectrum: View {
         .background(ChromePalette.panel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("Spectrum")
+    }
+}
+
+/// Display-only clipping marks. A highlight is any channel at the white end. A shadow is a pixel whose brightest channel is at the black end.
+nonisolated enum ClippingWarnings {
+    static let defaultsKey = "ZImage.spectrumWarnings"
+    /// 8-bit display. 254 and 255 have lost highlight detail.
+    static let highlightMinimum = 254
+    /// 0 and 1 are a blocked shadow.
+    static let shadowMaximum = 1
+
+    static func paint(_ rgba: inout [UInt8]) {
+        rgba.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            let count = raw.count
+            var index = 0
+            while index + 3 < count {
+                if base[index + 3] >= 250 {
+                    let red = base[index]
+                    let green = base[index + 1]
+                    let blue = base[index + 2]
+                    let brightest = red > green ? (red > blue ? red : blue) : (green > blue ? green : blue)
+                    if brightest >= highlightMinimum {
+                        base[index] = 255
+                        base[index + 1] = 0
+                        base[index + 2] = 0
+                        base[index + 3] = 255
+                    } else if brightest <= shadowMaximum {
+                        base[index] = 0
+                        base[index + 1] = 0
+                        base[index + 2] = 255
+                        base[index + 3] = 255
+                    }
+                }
+                index += 4
+            }
+        }
+    }
+
+    /// A copy of `image` with clipped pixels replaced. The source is left as it is.
+    static func marked(_ image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let rowBytes = width * 4
+        var bytes = [UInt8](repeating: 0, count: rowBytes * height)
+        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: &bytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: rowBytes,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        paint(&bytes)
+        return context.makeImage()
     }
 }
 

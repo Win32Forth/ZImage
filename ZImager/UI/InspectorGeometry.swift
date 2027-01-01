@@ -123,7 +123,7 @@ struct InspectorGeometry: View {
         help: String? = nil,
         set: @escaping (Double) -> Void
     ) -> some View {
-        InspectorFieldRow(title: title, readout: readout) {
+        InspectorFieldRow(title: title, readout: readout, value: value, range: range, onStep: set) {
             InspectorSlider(
                 value: value,
                 range: range,

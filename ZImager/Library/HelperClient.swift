@@ -826,7 +826,7 @@ final class HelperClient {
     /// `photo` omits videos. `video` is the movie list, earliest capture day first.
     /// `under` limits the page to paths that contain that folder. The running helper treats `q` as a path search.
     /// One call returns at most 200 rows. `cursor` asks for the next page.
-    /// `name` is honored only by a helper that knows it. Callers still match the file name themselves.
+    /// `name` is honored only by a helper that knows it. Callers still match the relative path themselves.
     func assets(
         media: String?,
         under folder: String? = nil,
@@ -1632,7 +1632,7 @@ final class LibrarySession {
     }
 
     /// Follows the helper cursor until the folder ends. Each page is at most 200 rows.
-    /// The file name is matched here because the helper now running ignores `name`.
+    /// The relative path is matched here because the helper now running ignores `name`.
     private func collect(media: String?, under folder: String?, name: String) async throws -> [LibraryAsset] {
         var cursor: String?
         var matched: [LibraryAsset] = []
@@ -1642,8 +1642,7 @@ final class LibrarySession {
             if Task.isCancelled { break }
             let page = try await client.assets(media: media, under: folder, name: name, cursor: cursor)
             for row in page.rows {
-                let file = FolderNameFilter.fileName(in: row.relPath ?? "")
-                guard FolderNameFilter.matches(file, query: name), seenUIDs.insert(row.uid).inserted else { continue }
+                guard FolderNameFilter.matchesPath(row.relPath ?? "", query: name), seenUIDs.insert(row.uid).inserted else { continue }
                 matched.append(row)
             }
             let next = page.nextCursor

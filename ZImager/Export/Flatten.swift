@@ -117,7 +117,7 @@ nonisolated enum FlattenedMaster {
         return edits
     }
 
-    /// Working JPEG for later edits. Both flatten files have to be present.
+    /// Working picture for later edits. The file is PNG for a new flatten and JPEG for an older one. Both flatten files have to be present.
     static func workingJPEG(for identity: Identity) -> Data? {
         let tiff = identity.editsFolder.appendingPathComponent(identity.uid + ".zflat")
         let jpeg = identity.editsFolder.appendingPathComponent(identity.uid + ".zjpg")
@@ -126,7 +126,7 @@ nonisolated enum FlattenedMaster {
         return try? Data(contentsOf: jpeg)
     }
 
-    /// The working JPEG as a picture. Opening a flattened photo uses this and skips the library file.
+    /// The working picture. Opening a flattened photo uses this and skips the library file.
     static func workingImage(for identity: Identity) -> CGImage? {
         guard let data = workingJPEG(for: identity),
               let source = CGImageSourceCreateWithData(data as CFData, nil),

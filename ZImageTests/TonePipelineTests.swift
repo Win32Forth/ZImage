@@ -14,15 +14,48 @@ final class TonePipelineTests: XCTestCase {
         XCTAssertEqual(ToneMaps.highlightAmount(0), 1, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.highlightAmount(1), 1, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.highlightAmount(-1), 0.3, accuracy: 0.0001)
-        XCTAssertEqual(ToneMaps.blacksY(0), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.25, blacks: 0), 0.25, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.whitesY(0), 0.75, accuracy: 0.0001)
-        XCTAssertEqual(ToneMaps.blacksY(-1), 0, accuracy: 0.0001)
-        XCTAssertEqual(ToneMaps.blacksY(1), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.1, blacks: -1), 0, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.5, blacks: 1), 0.5, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.whitesY(-1), 0.5, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.whitesY(1), 1, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.scaledRadius(longEdge: 2560, coefficient: 32), 32, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.scaledRadius(longEdge: 2560, coefficient: 1.5), 1.5, accuracy: 0.0001)
         XCTAssertEqual(ToneMaps.scaledRadius(longEdge: 2560, coefficient: 30), 30, accuracy: 0.0001)
+    }
+
+    func testBlacksMovesTheBlackPointAndLeavesTheMidtone() throws {
+        XCTAssertEqual(ToneMaps.blacksDisplay(0, blacks: -0.1), 0, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.02, blacks: -0.1), 0, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.25, blacks: -0.6), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.5, blacks: -0.6), 0.5, accuracy: 0.0001)
+        let opened = ToneMaps.blacksDisplay(0, blacks: 0.1)
+        XCTAssertGreaterThan(opened, 2.0 / 255)
+        XCTAssertLessThan(opened, 8.0 / 255)
+        XCTAssertEqual(ToneMaps.blacksDisplay(0.5, blacks: 0.8), 0.5, accuracy: 0.0001)
+
+        let context = TonePipeline.makeContext()
+        let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var lifted = ToneState.identity
+        lifted.blacks = 0.1
+        let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        let image = TonePipeline.apply(base: black, tone: lifted, longEdge: 4)
+        let cg = try XCTUnwrap(context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: srgb))
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let bitmap = try XCTUnwrap(CGContext(
+            data: &bytes,
+            width: 4,
+            height: 4,
+            bitsPerComponent: 8,
+            bytesPerRow: 16,
+            space: srgb,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+        XCTAssertGreaterThan(bytes[0], 1)
+        XCTAssertLessThan(bytes[0], 8)
     }
 
     func testContextWorkingFormatIsHalfFloat() {

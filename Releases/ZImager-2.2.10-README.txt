@@ -1,0 +1,31 @@
+ZImager 2.2.10
+
+ZImager is the photo editor and the library in one app.
+Disk opens folders on this Mac. Server talks to a helper on a Synology.
+
+This disk image contains ZImager.app, a link to Applications, and this
+README. Drag ZImager.app onto the Applications link to install it.
+The helper is inside the app. It is not a separate file on the image.
+
+What 2.2.10 changes
+-------------------
+The helper this app installs stays 1.9.3. A server whose VERSION file
+is already 1.9.3 can keep that helper.
+
+Find matches the typed text in the file name or anywhere in the folder
+path. A Warnings checkbox to the right of the Spectrum title paints a
+clipped highlight bright red and a blocked shadow intense blue. Flatten
+and Export keep the photograph. A click on a slider name subtracts 0.1.
+A click on the number at the right adds 0.1. Flatten keeps the picture
+that was on screen, stored without JPEG compression, so those warning
+colors stay. Blacks moves the black point. One tenth down blocks the
+darkest shadows. One tenth up lifts a blocked black. From one quarter
+of the scale upward, the picture stays put.
+
+1. Open this disk image.
+2. Drag ZImager.app onto the Applications link.
+3. The first time you open ZImager, macOS asks you to confirm that
+   you downloaded it from the internet. Click Open.
+
+This copy is signed with a Developer ID and notarized by Apple.
+Apple Silicon. macOS 26 or later.

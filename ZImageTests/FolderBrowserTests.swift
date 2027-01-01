@@ -768,6 +768,39 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertEqual(model.visibleFolderEntries.map(\.name), ["a.jpg", "Red eye test.jpg", "red-eye-2.jpg"])
     }
 
+    @MainActor
+    func testDiskNameFilterIncludesAPhotoInAMatchingFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-disk-church-\(UUID().uuidString)", isDirectory: true)
+        let church = root.appendingPathComponent("Sunday church", isDirectory: true)
+        let park = root.appendingPathComponent("park", isDirectory: true)
+        let removed = root.appendingPathComponent("_Removed", isDirectory: true)
+        try FileManager.default.createDirectory(at: church, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: park, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: removed, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0xFF]).write(to: church.appendingPathComponent("plain.jpg"))
+        try Data([0xFF]).write(to: park.appendingPathComponent("tree.jpg"))
+        try Data([0xFF]).write(to: root.appendingPathComponent("church-bell.jpg"))
+        try Data([0xFF]).write(to: removed.appendingPathComponent("hidden.jpg"))
+        let model = EditorModel()
+        model.browseRoot = root
+        model.folderURL = root
+        model.folderEntries = [
+            FolderEntry(url: root.appendingPathComponent("church-bell.jpg"), name: "church-bell.jpg", isDirectory: false),
+            FolderEntry(url: park.appendingPathComponent("tree.jpg"), name: "tree.jpg", isDirectory: false),
+        ]
+        model.folderNameQuery = "church"
+        model.findFolderByName()
+        try await waitUntil {
+            model.visibleFolderEntries.contains { $0.url.lastPathComponent == "plain.jpg" }
+        }
+        XCTAssertEqual(
+            Set(model.visibleFolderEntries.map(\.url.lastPathComponent)),
+            ["plain.jpg", "church-bell.jpg"]
+        )
+    }
+
     func testFolderPreviewQueueStaysOnThePageAndStopsAtTwoThousand() {
         let page1 = URL(fileURLWithPath: "/tmp/p001.jpg")
         let page2 = URL(fileURLWithPath: "/tmp/p201.jpg")

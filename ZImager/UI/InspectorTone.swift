@@ -162,7 +162,15 @@ struct InspectorTone: View {
     /// Sharpness stays on the geometry record. The slider is here so it sits with the other detail controls.
     /// A video does not run geometry, so the slider is off while one is open.
     private var sharpnessSlider: some View {
-        InspectorFieldRow(title: "Sharpness", readout: String(format: "%+.2f", model.draftGeometry.sharpness)) {
+        InspectorFieldRow(
+            title: "Sharpness",
+            readout: String(format: "%+.2f", model.draftGeometry.sharpness),
+            value: model.draftGeometry.sharpness,
+            range: -1...1,
+            onStep: { value in
+                model.nudgeGeometry("Sharpness") { $0.sharpness = value }
+            }
+        ) {
             InspectorSlider(
                 value: model.draftGeometry.sharpness,
                 range: -1...1,
@@ -196,7 +204,13 @@ struct ToneSliderControl: View {
     var spec: ToneSliderSpec
 
     var body: some View {
-        InspectorFieldRow(title: spec.title, readout: spec.readout.text(model.draftTone[keyPath: spec.keyPath])) {
+        InspectorFieldRow(
+            title: spec.title,
+            readout: spec.readout.text(model.draftTone[keyPath: spec.keyPath]),
+            value: model.draftTone[keyPath: spec.keyPath],
+            range: spec.range,
+            onStep: { model.nudgeTone(spec.keyPath, to: $0, label: spec.historyLabel ?? spec.title) }
+        ) {
             InspectorSlider(
                 value: model.draftTone[keyPath: spec.keyPath],
                 range: spec.range,

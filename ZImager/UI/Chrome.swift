@@ -113,6 +113,10 @@ final class EditorModel {
     var folderNameQuery = ""
     /// Applied name filter. Empty shows every file in the folder.
     var folderNameFilter = ""
+    /// Photos under the open folder that match `folderNameFilter`, including folders inside it.
+    /// Nil while the folder grid itself is the list being filtered.
+    private var folderNameHits: [FolderEntry]?
+    @ObservationIgnored private var folderNameSearchGeneration = 0
     var previewPoints = PreviewSize.defaultPoints
     var zoom = ZoomController()
     var canvasTool: CanvasTool = .zoom
@@ -136,7 +140,27 @@ final class EditorModel {
     var pdfDocument: PDFDocument?
     var pdfPageIndex = PDFImport.defaultPageIndex
     var canvasSize: CGSize = .zero
-    private(set) var preview: CGImage?
+    /// Paints clipped highlights and shadows on the canvas. The stored grade is unchanged.
+    var showClippingWarnings = UserDefaults.standard.bool(forKey: ClippingWarnings.defaultsKey) {
+        didSet {
+            guard showClippingWarnings != oldValue else { return }
+            UserDefaults.standard.set(showClippingWarnings, forKey: ClippingWarnings.defaultsKey)
+            refreshClippingPreview()
+        }
+    }
+    /// The open picture with clipping marks, when Warnings is on.
+    private(set) var clippingPreview: CGImage?
+    private(set) var preview: CGImage? {
+        didSet { refreshClippingPreview() }
+    }
+
+    private func refreshClippingPreview() {
+        guard showClippingWarnings, let preview else {
+            if clippingPreview != nil { clippingPreview = nil }
+            return
+        }
+        clippingPreview = ClippingWarnings.marked(preview)
+    }
     /// A movie is open in the image view, including while its first frame is still loading.
     private(set) var showsVideo = false
     /// The player on the canvas. Nil until the file is ready.
@@ -486,12 +510,27 @@ final class EditorModel {
         openSecurityScopedFile(at: entry.url)
     }
 
-    /// Files the Disk folder grid is showing. A name filter hides the rest.
+    /// Files the Disk folder grid is showing. A name filter matches the file name and the folder path.
     var visibleFolderEntries: [FolderEntry] {
-        folderEntries.filter { entry in
-            guard !entry.isDirectory else { return false }
-            return FolderNameFilter.matches(entry.name, query: folderNameFilter)
+        if !folderNameFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let folderNameHits {
+            return folderNameHits
         }
+        return folderEntries.filter { entry in
+            guard !entry.isDirectory else { return false }
+            return FolderNameFilter.matches(diskFilterPath(entry), query: folderNameFilter)
+        }
+    }
+
+    /// Path from the opened root, including that root's own folder name.
+    private func diskFilterPath(_ entry: FolderEntry) -> String {
+        guard let browseRoot else { return entry.name }
+        let root = FolderEntry.cacheKey(for: browseRoot)
+        let path = FolderEntry.cacheKey(for: entry.url)
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        if path.hasPrefix(prefix) {
+            return String(path.dropFirst(prefix.count))
+        }
+        return entry.name
     }
 
     /// The page of the Disk folder grid. Zero is the first 200 photos.
@@ -542,12 +581,36 @@ final class EditorModel {
     func findFolderByName() {
         folderNameFilter = folderNameQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         folderPage = 0
+        refreshFolderNameHits()
     }
 
     func clearFolderNameFilter() {
         folderNameQuery = ""
         folderNameFilter = ""
         folderPage = 0
+        folderNameSearchGeneration += 1
+        folderNameHits = nil
+    }
+
+    /// Reads folders inside the open folder when Find is looking past the files sitting in it.
+    /// A listing that already includes those folders filters the names it has.
+    private func refreshFolderNameHits() {
+        folderNameSearchGeneration += 1
+        let generation = folderNameSearchGeneration
+        let query = folderNameFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !scanSubfolders, let folderURL else {
+            folderNameHits = nil
+            return
+        }
+        let root = browseRoot ?? folderURL
+        Task {
+            let hits = await Task.detached { () -> [FolderEntry]? in
+                try? FolderListing.matching(folder: folderURL, root: root, query: query)
+            }.value
+            guard generation == self.folderNameSearchGeneration else { return }
+            self.folderNameHits = hits ?? []
+            self.folderPage = 0
+        }
     }
 
     /// Shows this photo's folder in the tree, clears the name filter, and selects the photo.
@@ -3366,6 +3429,8 @@ final class EditorModel {
 
     private func reloadFolderListing() {
         cancelFolderPreviewBuild()
+        folderNameSearchGeneration += 1
+        folderNameHits = nil
         guard let folderURL else { return }
         folderPage = 0
         folderListingReady = false
@@ -3417,6 +3482,9 @@ final class EditorModel {
             }
             self.folderListingReady = true
             self.folderMessage = nil
+            if !self.folderNameFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.refreshFolderNameHits()
+            }
             self.preparePreviews(for: listed, generation: generation)
         }
     }
@@ -4207,6 +4275,9 @@ final class EditorModel {
         }
         commitOpenDrafts()
         cancelTouchupQueue()
+        // The canvas is this bitmap. Flatten keeps it as the next starting picture so the warning colors stay with the edits.
+        let screen = preview
+        let screenPNG = screen.flatMap { ZImgRaw.pngData(from: $0) }
         let key = sourceKey(source)
         invalidateEditSaves(for: key)
         let helper = editorHelper ?? EditorHelper.client()
@@ -4254,7 +4325,11 @@ final class EditorModel {
                         relativePathHint: relative,
                         previewJPEG: product.previewJPEG
                     )
-                    try product.workingJPEG.write(to: zjpg, options: .atomic)
+                    if let screenPNG {
+                        try screenPNG.write(to: zjpg, options: .atomic)
+                    } else {
+                        try product.workingJPEG.write(to: zjpg, options: .atomic)
+                    }
                     try document.write(to: zimg, options: .atomic)
                     return .success(product)
                 } catch {
@@ -4279,7 +4354,8 @@ final class EditorModel {
                     openGeneration: openGen,
                     zimg: zimg,
                     file: source,
-                    helper: helper
+                    helper: helper,
+                    screen: screen
                 )
             }
         }
@@ -4376,7 +4452,7 @@ final class EditorModel {
         }
     }
 
-    /// The edit list is cleared because those changes are now in the TIFF. Later edits start from the working JPEG.
+    /// The edit list is cleared because those changes are now in the TIFF. Later edits start from the picture that was on screen.
     private func finishFlatten(
         _ product: FlattenWriter.Product,
         catalog: CatalogEditTarget,
@@ -4387,9 +4463,10 @@ final class EditorModel {
         openGeneration openGen: Int,
         zimg: URL,
         file: URL,
-        helper: HelperClient?
+        helper: HelperClient?,
+        screen: CGImage?
     ) {
-        let shown = image(fromPreviewJPEG: product.workingJPEG)
+        let shown = screen ?? image(fromPreviewJPEG: product.workingJPEG)
         flattenCleared.insert(key)
         editsBySource[key] = PhotoEdits(
             log: HistoryLog(),
@@ -4484,7 +4561,7 @@ final class EditorModel {
         return edits
     }
 
-    /// When a flatten file exists, later edits start from its working JPEG.
+    /// When a flatten file exists, later edits start from its working picture.
     /// Another photograph's TIFF, or a TIFF whose hash is not this file, stays unused.
     private func adoptFlattenedBaseIfPresent() {
         guard let uid = catalogAssetUID, let rel = catalogRelPath, let source = sourceFileURL,
@@ -4524,7 +4601,7 @@ final class EditorModel {
         readableFlattenedTIFF() != nil
     }
 
-    /// Full-size flattened TIFF for the open photo. Opening the photo still uses the working JPEG.
+    /// Full-size flattened TIFF for the open photo. Opening the photo still uses the working picture.
     private func readableFlattenedTIFF() -> URL? {
         guard let source = sourceFileURL else { return nil }
         return ZAISource.flattenedTIFF(selected: source, uid: catalogAssetUID, relativePath: catalogRelPath)

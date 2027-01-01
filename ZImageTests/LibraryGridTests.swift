@@ -771,6 +771,38 @@ final class LibraryGridTests: XCTestCase {
         XCTAssertEqual(browser.nameFilter, "")
     }
 
+    func testNameFilterIncludesAPhotoInAMatchingFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zimage-name-path-\(UUID().uuidString)", isDirectory: true)
+        let church = root.appendingPathComponent("Photos/2026/Sunday church", isDirectory: true)
+        let park = root.appendingPathComponent("Photos/2026/park", isDirectory: true)
+        let removed = root.appendingPathComponent("Photos/2026/_Removed/chapel", isDirectory: true)
+        try FileManager.default.createDirectory(at: church, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: park, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: removed, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([0xFF]).write(to: church.appendingPathComponent("plain.jpg"))
+        try Data([0xFF]).write(to: park.appendingPathComponent("tree.jpg"))
+        try Data([0xFF]).write(to: root.appendingPathComponent("Photos/2026/church-bell.jpg"))
+        try Data([0xFF]).write(to: removed.appendingPathComponent("hidden.jpg"))
+        let browser = LibraryBrowser(
+            client: LibraryAppClient.offline(),
+            libraryRoot: root,
+            openFile: { _, _ in }
+        )
+        browser.displayFolder = "Photos/2026"
+        browser.nameQuery = "church"
+        browser.applyNameFilter()
+        await browser.reload(media: "photo")
+        XCTAssertEqual(
+            Set(browser.rows.map(\.relPath)),
+            [
+                "Photos/2026/Sunday church/plain.jpg",
+                "Photos/2026/church-bell.jpg",
+            ]
+        )
+    }
+
     func testSelectFolderClearsTheNameFilterAndOpensThatFolder() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("zimage-reveal-\(UUID().uuidString)", isDirectory: true)

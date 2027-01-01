@@ -1007,7 +1007,7 @@ final class LibraryBrowser {
     var stepVisibleFolder: ((Int) -> Bool)?
     /// Text in the Server folder name field. Find copies this into `nameFilter`.
     var nameQuery = ""
-    /// Applied name filter. The helper matches it inside the displayed folder.
+    /// Applied name filter. The file name and the folder path are matched on this Mac.
     var nameFilter = ""
     /// Page of the folder photo grid. Zero is the first 200 photos.
     private(set) var folderPage = 0
@@ -1775,7 +1775,7 @@ final class LibraryBrowser {
             var lost = false
             for row in page.rows {
                 guard !isVideo(row), count.seenUIDs.insert(row.uid).inserted else { continue }
-                if let name, !FolderNameFilter.matches(FolderNameFilter.fileName(in: row.relPath ?? ""), query: name) {
+                if let name, !FolderNameFilter.matchesPath(row.relPath ?? "", query: name) {
                     continue
                 }
                 if count.buffer.isEmpty { count.tailCursor = requestCursor }

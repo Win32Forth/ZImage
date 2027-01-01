@@ -1,3 +1,4 @@
+import ImageIO
 import XCTest
 @testable import ZImager
 
@@ -113,6 +114,60 @@ final class ZImgRawTests: XCTestCase {
             XCTAssertEqual(error as? ZImgError, .schemaTooNew(999))
         }
         XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    func testPNGKeepsABlockedShadowAndAClippedHighlight() throws {
+        let source = try XCTUnwrap(solidImage(pixels: [
+            0, 0, 0, 255,
+            1, 0, 0, 255,
+            254, 254, 254, 255,
+            255, 255, 255, 255
+        ], width: 4, height: 1))
+        let data = try XCTUnwrap(ZImgRaw.pngData(from: source))
+        let loaded = try XCTUnwrap(image(from: data))
+        let pixels = try XCTUnwrap(read(loaded))
+        XCTAssertEqual(Array(pixels[0..<4]), [0, 0, 0, 255])
+        XCTAssertEqual(Array(pixels[4..<8]), [1, 0, 0, 255])
+        XCTAssertEqual(Array(pixels[8..<12]), [254, 254, 254, 255])
+        XCTAssertEqual(Array(pixels[12..<16]), [255, 255, 255, 255])
+    }
+
+    private func solidImage(pixels: [UInt8], width: Int, height: Int) -> CGImage? {
+        var bytes = pixels
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: &bytes,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        return context.makeImage()
+    }
+
+    private func image(from data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    private func read(_ image: CGImage) -> [UInt8]? {
+        let row = image.width * 4
+        var bytes = [UInt8](repeating: 0, count: row * image.height)
+        guard let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: &bytes,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: row,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return bytes
     }
 
     private func fixtureURL() throws -> URL {

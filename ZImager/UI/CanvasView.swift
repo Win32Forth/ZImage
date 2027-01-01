@@ -67,7 +67,8 @@ struct CanvasView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .accessibilityLabel(model.openedFileName ?? "Video")
                 } else if let image = model.preview {
-                    Image(decorative: image, scale: 1, orientation: .up)
+                    let shown = model.showClippingWarnings ? (model.clippingPreview ?? image) : image
+                    Image(decorative: shown, scale: 1, orientation: .up)
                         .frame(width: CGFloat(image.width), height: CGFloat(image.height))
                         .scaleEffect(model.zoom.magnification, anchor: .center)
                         .offset(model.zoom.offset)

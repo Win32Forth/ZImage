@@ -56,14 +56,85 @@ struct FolderMediaList: Sendable, Equatable {
 
 enum FolderMediaScan {
     /// `nil` when the directory cannot be read or sits outside the library. An empty folder is an empty list.
+    /// A name looks through the folders inside this one. The file name and each folder name are matched.
+    /// `_Duplicates` and `_Removed` are not entered. A symbolic link is not followed.
     nonisolated static func list(libraryRoot: URL, folder: String, name: String?) -> FolderMediaList? {
         guard let relative = DisplayFolder.canonical(folder) else { return nil }
         let root = libraryRoot.standardizedFileURL.resolvingSymlinksInPath()
         let directory = root.appending(path: relative).standardizedFileURL.resolvingSymlinksInPath()
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         guard directory.path.hasPrefix(rootPrefix) else { return nil }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
         let query = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let query, !query.isEmpty {
+            return search(root: root, folder: relative, rootPrefix: rootPrefix, query: query)
+        }
+        guard let listed = readDirectory(
+            directory: directory,
+            relative: relative,
+            rootPrefix: rootPrefix,
+            query: nil,
+            descend: false
+        ) else { return nil }
+        return sorted(listed)
+    }
+
+    /// Files under `folder` whose path contains `query`. The open directory's own children stay in `subfolders`.
+    private nonisolated static func search(root: URL, folder: String, rootPrefix: String, query: String) -> FolderMediaList? {
+        var stills: [LibraryAsset] = []
+        var videos: [LibraryAsset] = []
+        var subfolders: [String] = []
+        var pending = [folder]
+        var seen: Set<String> = []
+        var opened = false
+        while !pending.isEmpty {
+            let current = pending.removeLast()
+            guard seen.insert(current).inserted else { continue }
+            guard let relative = DisplayFolder.canonical(current) else { continue }
+            let directory = root.appending(path: relative).standardizedFileURL.resolvingSymlinksInPath()
+            guard directory.path.hasPrefix(rootPrefix) else { continue }
+            guard let listed = readDirectory(
+                directory: directory,
+                relative: relative,
+                rootPrefix: rootPrefix,
+                query: query,
+                descend: true
+            ) else {
+                if !opened { return nil }
+                continue
+            }
+            opened = true
+            stills.append(contentsOf: listed.stills)
+            videos.append(contentsOf: listed.videos)
+            if current == folder {
+                subfolders = listed.subfolders.filter { FolderOrganize.allows($0) }
+            }
+            for child in listed.subfolders.reversed() {
+                let name = (child as NSString).lastPathComponent
+                if name == "_Duplicates" || name == "_Removed" { continue }
+                pending.append(child)
+            }
+        }
+        return sorted(FolderMediaList(stills: stills, videos: videos, subfolders: subfolders))
+    }
+
+    private nonisolated static func sorted(_ listed: FolderMediaList) -> FolderMediaList {
+        var listed = listed
+        listed.stills.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
+        listed.videos.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
+        listed.subfolders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+        return listed
+    }
+
+    /// One directory. `descend` keeps every child folder so a name search can enter it.
+    /// Without `descend`, only a folder Organize may enter is kept.
+    private nonisolated static func readDirectory(
+        directory: URL,
+        relative: String,
+        rootPrefix: String,
+        query: String?,
+        descend: Bool
+    ) -> FolderMediaList? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
         var stills: [LibraryAsset] = []
         var videos: [LibraryAsset] = []
         var subfolders: [String] = []
@@ -76,7 +147,7 @@ enum FolderMediaScan {
             if values?.isSymbolicLink == true { continue }
             let rel = relative + "/" + fileName
             if values?.isDirectory == true {
-                if FolderOrganize.allows(rel) {
+                if descend || FolderOrganize.allows(rel) {
                     subfolders.append(rel)
                 }
                 continue
@@ -85,7 +156,7 @@ enum FolderMediaScan {
             let video = LibraryItemMenu.videoExtensions.contains(ext)
             let still = !video && FolderListing.isStill(url)
             guard video || still else { continue }
-            if let query, !query.isEmpty, !FolderNameFilter.matches(fileName, query: query) { continue }
+            if let query, !query.isEmpty, !FolderNameFilter.matchesPath(rel, query: query) { continue }
             if video {
                 videos.append(LibraryAsset(
                     uid: "folder-video:" + rel,
@@ -103,9 +174,6 @@ enum FolderMediaScan {
                 ))
             }
         }
-        stills.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
-        videos.sort { ($0.relPath ?? $0.uid).localizedStandardCompare($1.relPath ?? $1.uid) == .orderedAscending }
-        subfolders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
         return FolderMediaList(stills: stills, videos: videos, subfolders: subfolders)
     }
 

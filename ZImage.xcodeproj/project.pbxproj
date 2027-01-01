@@ -443,7 +443,7 @@
 				INFOPLIST_FILE = "ZImager-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = ZImager;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "December 31, 2026";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "January 1, 2027";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (
@@ -451,7 +451,7 @@
 					"$(PROJECT_DIR)/Vendor/libjxl/lib",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.2.9;
+				MARKETING_VERSION = 2.2.10;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwebp",
@@ -493,7 +493,7 @@
 				INFOPLIST_FILE = "ZImager-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = ZImager;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "December 31, 2026";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "January 1, 2027";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (
@@ -501,7 +501,7 @@
 					"$(PROJECT_DIR)/Vendor/libjxl/lib",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.2.9;
+				MARKETING_VERSION = 2.2.10;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwebp",

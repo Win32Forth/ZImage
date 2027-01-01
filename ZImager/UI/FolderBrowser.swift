@@ -20,15 +20,29 @@ nonisolated struct FolderEntry: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A file name contains the typed text. An empty query matches every name.
-enum FolderNameFilter {
+/// A file name or a folder path contains the typed text. An empty query matches every name.
+nonisolated enum FolderNameFilter {
     static func matches(_ name: String, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if needle.isEmpty { return true }
         return name.range(of: needle, options: .caseInsensitive) != nil
     }
 
-    /// The last path component. A folder named Stored does not match the text "red".
+    /// The path under Photos. The leading `Photos` segment is on every library file, so it is not part of the match.
+    static func matchesPath(_ relative: String, query: String) -> Bool {
+        matches(searchablePath(relative), query: query)
+    }
+
+    static func searchablePath(_ relative: String) -> String {
+        if relative.caseInsensitiveCompare("Photos") == .orderedSame { return "" }
+        let prefix = "Photos/"
+        if relative.lowercased().hasPrefix(prefix.lowercased()) {
+            return String(relative.dropFirst(prefix.count))
+        }
+        return relative
+    }
+
+    /// The last path component.
     static func fileName(in path: String) -> String {
         (path as NSString).lastPathComponent
     }
@@ -282,9 +296,9 @@ struct FolderNameFilterBar: View {
                 .frame(width: 168)
                 .onSubmit(find)
                 .accessibilityIdentifier("\(prefix) name filter")
-                .help("Shows photos and videos whose names contain this text. Press Return or Find.")
+                .help("Shows photos and videos whose file name or folder path contains this text. Press Return or Find.")
             libraryPushButton("Find", identifier: "\(prefix) find", action: find)
-                .help("Shows photos and videos whose names contain this text.")
+                .help("Shows photos and videos whose file name or folder path contains this text.")
             libraryPushButton("Clear filter", identifier: "\(prefix) clear filter", action: clear)
                 .disabled(!filterActive && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Shows every photo and video in this folder.")
@@ -424,6 +438,47 @@ nonisolated enum FolderListing {
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         return entries
+    }
+
+    /// Stills and videos under `folder` whose path from `root` contains `query`.
+    /// The stored name is the path under `folder`. `_Duplicates` and `_Removed` are not entered.
+    /// Symbolic links are skipped.
+    static func matching(folder: URL, root: URL, query: String) throws -> [FolderEntry] {
+        var entries: [FolderEntry] = []
+        try collectMatching(folder: folder, displayRoot: folder, matchRoot: root, query: query, into: &entries)
+        entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return entries
+    }
+
+    private static func collectMatching(
+        folder: URL,
+        displayRoot: URL,
+        matchRoot: URL,
+        query: String,
+        into entries: inout [FolderEntry]
+    ) throws {
+        let children = try FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        )
+        for url in children {
+            if url.lastPathComponent.hasPrefix(".") { continue }
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+            if values.isSymbolicLink == true { continue }
+            if values.isDirectory == true {
+                let name = url.lastPathComponent
+                if name == "_Duplicates" || name == "_Removed" { continue }
+                try collectMatching(folder: url, displayRoot: displayRoot, matchRoot: matchRoot, query: query, into: &entries)
+                continue
+            }
+            guard values.isRegularFile == true else { continue }
+            let match = relativeName(file: url, root: matchRoot)
+            guard FolderNameFilter.matches(match, query: query) else { continue }
+            if let entry = mediaEntry(url: url, name: relativeName(file: url, root: displayRoot)) {
+                entries.append(entry)
+            }
+        }
     }
 
     /// Stills and videos under `folder`, named relative to `root`. Directories are not returned.
@@ -1068,7 +1123,7 @@ struct FolderBrowser: View {
             } else if model.folderListingReady && images.isEmpty {
                 Text(model.folderNameFilter.isEmpty
                     ? "No still images or videos in this folder."
-                    : "No photos match that name.")
+                    : "No photos match that name or folder.")
                     .font(.system(size: 13))
                     .foregroundStyle(ChromePalette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -14,6 +14,42 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2027-01-01 — ZImager 2.2.10 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.2.10-macOS.dmg` and GitHub release v2.2.10.
+- Notes: The disk image is `Releases/ZImager-2.2.10-macOS.dmg`, sha256 `0fbb5131ac6e16cf54eeba6488f8c2579f287076a362c48fb1bcaec0a7014f2c`, 31442625 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.2.10-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `77a3a122-2d21-4a5d-a9e5-1814a8dead49` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `3816a2a6-4e30-47c7-b5c5-db240167a5e0` Accepted. Marketing version 2.2.10 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` stay 1.9.3. The app installs helper 1.9.3. A server whose VERSION file is already 1.9.3 does not need Update Helper. The About box says January 1, 2027. Find matches the typed text in the file name or anywhere in the folder path. A Warnings checkbox to the right of the Spectrum title paints a clipped highlight bright red and a blocked shadow intense blue. Flatten and Export keep the photograph. A click on a slider name subtracts 0.1. A click on the number at the right adds 0.1. Flatten keeps the picture that was on screen, stored without JPEG compression. Blacks moves the black point. One tenth down blocks the darkest shadows. One tenth up lifts a blocked black. From one quarter of the scale upward, the picture stays put. The 2.2.9, 2.2.8, 2.2.7, 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.0, 2.1.0, and 2.0.0 images stay. The 2.2.1 image is removed. The 1.9.6 image stays removed. `/Applications/ZImager.app` was not replaced.
+
+## 2027-01-01 — Blacks moves the black point
+
+- Status: done
+- Scope: Image view Blacks slider.
+- Notes: Blacks moves the black point in the bottom quarter of the display tone. One tenth down blocks the darkest shadows, so the blue warning shows there. One tenth up lifts a blocked black off that warning. From one quarter of the scale upward, the picture stays put. Whites still uses its highlight curve. The helper is unchanged. It ships in 2.2.10.
+
+## 2027-01-01 — Flatten keeps the picture that was on screen
+
+- Status: done
+- Scope: Image view Flatten.
+- Notes: Flatten writes the TIFF with the edits, then the canvas continues from the picture that was already on screen. That picture is stored without JPEG compression, so a blocked shadow stays off intense blue and a clipped highlight stays bright red. An older working file is still JPEG and still opens. The folder preview inside the edit record stays a JPEG. The helper is unchanged. It ships in 2.2.10.
+
+## 2027-01-01 — Slider names and readouts step by 0.1
+
+- Status: done
+- Scope: Image view slider rows.
+- Notes: A click on a slider name subtracts 0.1. A click on the number at the right adds 0.1. The value stays inside that slider's range. This covers Tone, Color, Vignette, Geometry, Sharpness, and Touchup. Several clicks on a tone or geometry slider within a short pause are one history step. The helper is unchanged. It ships in 2.2.10.
+
+## 2026-12-31 — Spectrum Warnings paints clipped pixels
+
+- Status: done
+- Scope: Image view Spectrum panel and the canvas.
+- Notes: A Warnings checkbox sits to the right of the Spectrum title. On, a clipped highlight is bright red and a clipped shadow is intense blue. A highlight is any channel at 254 or 255. A shadow is a pixel whose brightest channel is 0 or 1. Flatten and Export keep the photograph. The choice is remembered. The helper is unchanged. It ships in 2.2.10.
+
+## 2026-12-31 — Name search matches the folder path
+
+- Status: done
+- Scope: Folder view name field, Disk and Server.
+- Notes: Find matches the typed text in the file name or anywhere in the folder path. On Server, a folder other than Photos is read on this Mac, including the folders inside it. Photos still uses the catalog, and a row is kept when its path contains the text. `_Duplicates` and `_Removed` are not entered. On Disk, Find matches the path from the opened root, and it reads the folders inside the open folder when that listing is not already showing them. The helper is unchanged. It ships in 2.2.10.
+
 ## 2026-12-31 — ZImager 2.2.9 disk image
 
 - Status: done
