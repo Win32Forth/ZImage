@@ -14,6 +14,54 @@ Each entry uses this shape:
 - Scope: design section or PR name
 - Notes: facts, decisions, and the next step
 
+## 2027-01-01 — ZImager 2.3.0 disk image
+
+- Status: done
+- Scope: `Releases/ZImager-2.3.0-macOS.dmg` and GitHub release v2.3.0.
+- Notes: The disk image is `Releases/ZImager-2.3.0-macOS.dmg`, sha256 `a4afe144bc7667e7e3c47a05d84761c24a5a841782842ee1918e3b8f698a589e`, 31336129 bytes. It contains `ZImager.app`, a link to Applications, and `README.txt`. Drag the app onto that link to install it. The helper is inside the app. The image is in the repository. The text is `Releases/ZImager-2.3.0-README.txt`. Signed with Developer ID Application: Thomas Zimmer (X5YCJL3LJ8), hardened runtime, notarization submission `0013c064-51bc-4b8f-a220-51e32ccfcdd4` Accepted, and stapled. Gatekeeper reports Notarized Developer ID. The app inside was notarized as `ed6e2041-6865-4b24-9ede-5182ad6ae723` Accepted. Marketing version 2.3.0 is on the ZImager target. The test target stays 1.0. `CURRENT_PROJECT_VERSION` stays 1. `.zimg` `appVersion` stays `1.0.0`. The schema version stays 1. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` are 1.9.4. The app installs helper 1.9.4. A server whose VERSION file is already 1.9.4 does not need Update Helper. The About box says January 1, 2027. Folder view has Import to the left of Export. Organize names the folder it started on. Export can limit the longer side and leaves a Status result. Merge photos has Join two, HDR, and Pan. Panorama saves an 8-bit TIFF in the same folder. Flatten from Server Folder view asks for one exact catalog path. The 2.2.10, 2.2.9, 2.2.8, 2.2.7, 2.2.6, 2.2.5, 2.2.4, 2.2.3, 2.2.2, 2.2.0, 2.1.0, and 2.0.0 images stay. The 2.2.1 image stays removed. The 1.9.6 image stays removed. `/Applications/ZImager.app` was not replaced.
+
+## 2027-01-01 — Server Flatten asks for one exact catalog path
+
+- Status: done
+- Scope: Flatten from Server Folder view, and the helper asset list.
+- Notes: The installed helper finds a file by reading catalog rows until the name matches, so a recent photo can sit on "Adding this photograph to the library" and then fail. That failure left the progress line up. Flatten now clears the line and offers Duplicate, which writes the TIFF next to the photograph. Helper 1.9.4 accepts `path` as one exact catalog path and answers from the path index. `HelperRelease.version` and `Helper/internal/buildinfo/version.go` are 1.9.4. The schema version stays 1. On 2027-01-01 both NAS VERSION files are 1.9.4 and both CPU binaries match that build. Port 8742 is open. Health timed out while `/v1/assets` returned 401. A busy catalog write is asked again, and the path is read once more after that write. On 2027-01-01 at 23:20 Flatten of `Photos/1964/1964-11-24/Debbie/2F7E4691-D57C-44D4-B109-2F1ABF19BA2B.jpeg` wrote catalog id `de739b07e538cc8b760b1504a80edf79`: a 1920×2560 TIFF `.zflat` of 5,926,430 bytes, plus `.zimg` and `.zjpg`. The original JPEG stayed in place. The earlier Duplicate TIFF beside it, `2F7E4691-D57C-44D4-B109-2F1ABF19BA2B-2.tiff`, is a separate copy. At 23:21 Flatten of `Photos/2026/2026-12-05 NLR Christmas Party/IMG_5509.HEIC` wrote catalog id `459f0c41af1609b5576a34d1ba22ae99`: an 8064×6048 TIFF `.zflat` of 77,643,224 bytes. The original HEIC stayed in place. A Rescan of `Photos/2026/2026-12-05 NLR Christmas Party` then added 21 photographs. It ships in 2.3.0.
+
+## 2027-01-01 — Server Flatten looks up one catalog row
+
+- Status: done
+- Scope: Flatten from Server Folder view.
+- Notes: A photo opened from the Server folder grid has no catalog id yet. Flatten asks the helper for that one path and does not read every edit sidecar first. Each lookup stops at the first matching row. A path the helper says is missing is added with one page rescan of that file, then read back. A helper that does not answer is not treated as a missing row, so Flatten does not wait behind a library walk. The helper is unchanged. It ships in 2.3.0.
+
+## 2027-01-01 — Panorama merge in Folder view
+
+- Status: done
+- Scope: Merge photos panel, Disk and Server.
+- Notes: Merge photos is three tabs: Join two, HDR, and Pan. The selected tab shows Join two photos, HDR photo merge, or Panorama merge. Panorama stitches 2 to 12 stills in the order they were selected. Each frame is lined up on the one before it with one scale, a small turn, and a shift. A frame that would have to be sheared is named and left out. The sweep is straightened and sparse edges are cropped. The blend keeps each photo's brightness. The TIFF is saved in the same folder and the originals stay. Status keeps a sentence such as `Merged 3 photos into Pano-Name.tiff.` The helper is unchanged. It ships in 2.3.0.
+
+## 2027-01-01 — Export leaves a Status result
+
+- Status: done
+- Scope: Folder export and a single still export.
+- Notes: While a folder export is writing, Status shows Export and the file name, with the count of photos. When it finishes, Results keeps a sentence such as `Exported 40 photos into 2024.` A photo that could not be written is counted in that sentence. One still export records `Exported name.jpg.` The helper is unchanged. It ships in 2.3.0.
+
+## 2027-01-01 — Export can limit the longer side
+
+- Status: done
+- Scope: Export panel Size menu.
+- Notes: Size is Full, or a maximum pixel count for the longer side. Width and height use the same limit, whichever is larger. A picture already smaller stays its own size. The choices are Full, 8192, 4096, 2560, 2048, 1920, 1280, 1024, and a custom number. Folder export uses the same limit. The helper is unchanged. It ships in 2.3.0.
+
+## 2027-01-01 — Organize names the folder it is working on
+
+- Status: done
+- Scope: Organize status and the Status Results line.
+- Notes: The running Organize line places the folder immediately after Organize. `Photos/2024` reads as `2024`. A nested folder keeps the path under Photos, such as `Photos Library Dad/originals`. The name is the folder Organize started on. The finished result reads `Organized 2024 with 263 pages, 3156 photos` and the same folder token leads the first-page, stopped, and event-folder results. The helper is unchanged. It ships in 2.3.0.
+
+## 2027-01-01 — Import copies photos into a folder
+
+- Status: done
+- Scope: Folder view Import, to the left of Export, and a drop on the folder grid.
+- Notes: Import chooses photos from any folder. On Server they go into the folder selected in the folder list, or each photo goes to the date folder Organize would use, and that folder is created when it is missing. A photo with no date goes to Photos/_Review. Photos/_Removed and Photos/_Duplicates are refused. On Disk the copies go into the folder selected in the folder list. A drop on Folder view does the same as the selected folder. The progress card names each file as it is copied and does not take clicks, so the rest of the window stays usable. The catalog records the new paths after the copy, on the same background list as a move, and does not set a busy flag. The originals stay where they were. A name already in the folder gains -2. The helper is unchanged. It ships in 2.3.0.
+
 ## 2027-01-01 — ZImager 2.2.10 disk image
 
 - Status: done

@@ -63,10 +63,12 @@ struct MergePhotosPanel: View {
     var merge: () -> Void
     var cancel: () -> Void
     var mergeHDR: (Bool) -> Void
+    var mergePanorama: () -> Void
 
     @State private var axis = PhotoMergeAxis.horizontal
     @State private var movingSubjects = false
     @State private var orderLine = ""
+    @State private var tab = MergeTab.join
     @AppStorage(FolderPanelStore.merge) private var collapsed = false
 
     var body: some View {
@@ -83,7 +85,35 @@ struct MergePhotosPanel: View {
         .task(id: hdrKey) { await loadOrder() }
     }
 
+    private var shownTab: MergeTab {
+        previewing ? .join : tab
+    }
+
     private var mergeControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Merge", selection: $tab) {
+                ForEach(MergeTab.allCases) { item in
+                    Text(item.tabTitle).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(busy || previewing)
+            .accessibilityIdentifier("Merge photos tabs")
+            .onChange(of: previewing) { _, isPreviewing in
+                if isPreviewing { tab = .join }
+            }
+            switch shownTab {
+            case .join:
+                joinControls
+            case .hdr:
+                hdrControls
+            case .pan:
+                panoramaControls
+            }
+        }
+    }
+
+    private var joinControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Join two photos")
                 .font(.system(size: 13, weight: .semibold))
@@ -142,11 +172,12 @@ struct MergePhotosPanel: View {
                 .accessibilityIdentifier("Preview")
                 .help("Shows the joined photos. Arrow keys move the second photo before it is saved.")
             }
-            Rectangle()
-                .fill(ChromePalette.hairline)
-                .frame(height: 1)
-                .padding(.vertical, 4)
-            Text("HDR")
+        }
+    }
+
+    private var hdrControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("HDR photo merge")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(ChromePalette.ink)
                 .accessibilityIdentifier("HDR")
@@ -172,6 +203,30 @@ struct MergePhotosPanel: View {
             .disabled(!HDRMerge.allows(hdrFiles.count) || busy)
             .accessibilityIdentifier("Merge HDR")
             .help("Saves a 16-bit TIFF in this folder. The original photos stay.")
+        }
+    }
+
+    private var panoramaControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Panorama merge")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(ChromePalette.ink)
+                .accessibilityIdentifier("Panorama merge")
+            Text("Lines these photos up in the order you selected. Each frame may be scaled and turned a little so the overlap agrees. A frame that does not line up is left out. The TIFF is saved in this folder. The original photos stay.")
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(PanoramaMerge.status(names: hdrFiles.map(\.lastPathComponent)))
+                .font(.system(size: 13))
+                .foregroundStyle(ChromePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("Panorama order")
+            Button("Merge panorama") {
+                mergePanorama()
+            }
+            .disabled(!PanoramaMerge.allows(hdrFiles.count) || busy)
+            .accessibilityIdentifier("Merge panorama")
+            .help("Saves a TIFF in this folder. The original photos stay.")
         }
     }
 
@@ -212,6 +267,22 @@ struct MergePhotosPanel: View {
             return "Left: \(firstName). Right: \(secondName)."
         case .vertical:
             return "Top: \(firstName). Bottom: \(secondName)."
+        }
+    }
+}
+
+private enum MergeTab: String, CaseIterable, Identifiable {
+    case join
+    case hdr
+    case pan
+
+    var id: String { rawValue }
+
+    var tabTitle: String {
+        switch self {
+        case .join: return "Join two"
+        case .hdr: return "HDR"
+        case .pan: return "Pan"
         }
     }
 }

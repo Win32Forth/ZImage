@@ -827,27 +827,35 @@ final class HelperClient {
     /// `under` limits the page to paths that contain that folder. The running helper treats `q` as a path search.
     /// One call returns at most 200 rows. `cursor` asks for the next page.
     /// `name` is honored only by a helper that knows it. Callers still match the relative path themselves.
+    /// `limit` below 200 is sent. The helper stops after that many matches, so a one-row lookup can end on the first hit.
     func assets(
         media: String?,
         under folder: String? = nil,
         name: String? = nil,
+        path: String? = nil,
         cursor: String? = nil,
-        timeout: TimeInterval = 10
+        timeout: TimeInterval = 10,
+        limit: Int = 200
     ) async throws -> LibraryPage {
         var items: [URLQueryItem] = []
         if let media {
             items.append(URLQueryItem(name: "media", value: media))
         }
-        if let folder, let needle = DisplayFolder.needle(folder) {
-            items.append(URLQueryItem(name: "q", value: needle))
-        }
-        if let name, !name.isEmpty {
-            items.append(URLQueryItem(name: "name", value: name))
+        if let path, !path.isEmpty {
+            items.append(URLQueryItem(name: "path", value: path))
+        } else {
+            if let folder, let needle = DisplayFolder.needle(folder) {
+                items.append(URLQueryItem(name: "q", value: needle))
+            }
+            if let name, !name.isEmpty {
+                items.append(URLQueryItem(name: "name", value: name))
+            }
         }
         if let cursor, !cursor.isEmpty {
             items.append(URLQueryItem(name: "cursor", value: cursor))
         }
-        items.append(URLQueryItem(name: "limit", value: "200"))
+        let pageSize = min(max(limit, 1), 200)
+        items.append(URLQueryItem(name: "limit", value: String(pageSize)))
         var parts = URLComponents()
         parts.queryItems = items
         let query = parts.percentEncodedQuery ?? ""
@@ -866,21 +874,24 @@ final class HelperClient {
 
     /// The catalog row whose path is exactly `relative`. Older matches on earlier pages are skipped.
     /// `media` is `photo` for a still and `video` for a movie. An empty value is not sent.
-    func asset(atRelativePath relative: String, media: String = "photo") async throws -> LibraryAsset? {
+    /// Each page asks for one row. The helper stops when that row matches, instead of reading the rest of the catalog.
+    func asset(atRelativePath relative: String, media: String = "photo", timeout: TimeInterval = 60) async throws -> LibraryAsset? {
         guard let target = LibraryFlattenAdmit.target(relativePath: relative) else { return nil }
         var cursor: String?
+        let pageSize = 1
         for _ in 0..<25 {
             let listed = try await assets(
                 media: media.isEmpty ? nil : media,
                 under: target.folder,
                 name: target.fileName,
                 cursor: cursor,
-                timeout: 60
+                timeout: timeout,
+                limit: pageSize
             )
             if let hit = LibraryFlattenAdmit.asset(relativePath: relative, rows: listed.rows) {
                 return hit
             }
-            if listed.rows.count < 200 || listed.nextCursor.isEmpty || listed.nextCursor == cursor {
+            if listed.rows.count < pageSize || listed.nextCursor.isEmpty || listed.nextCursor == cursor {
                 return nil
             }
             cursor = listed.nextCursor
@@ -1224,7 +1235,7 @@ final class HelperClient {
     /// Checks the listed photos and nothing else. A helper without this route answers unsupported.
     /// That answer must not fall back to `/v1/folders/rescan`, which walks the whole prefix.
     /// The helper writes the page before it answers. A library scan pauses at the next file for that write.
-    func startFolderPageRescan(prefix: String, paths: [String]) async -> FolderScanCall {
+    func startFolderPageRescan(prefix: String, paths: [String], timeout: TimeInterval = 120) async -> FolderScanCall {
         guard !paths.isEmpty else { return .offline }
         let body: Data
         do {
@@ -1232,7 +1243,7 @@ final class HelperClient {
         } catch {
             return .offline
         }
-        return await folderRescan(path: "/v1/folders/rescan-page", method: "POST", body: body, timeout: 120)
+        return await folderRescan(path: "/v1/folders/rescan-page", method: "POST", body: body, timeout: timeout)
     }
 
     func folderRescanStatus() async -> FolderScanCall {

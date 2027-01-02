@@ -1075,6 +1075,7 @@ struct FolderBrowser: View {
     var onScreen = true
     @State private var renameEntry: FolderEntry?
     @State private var renameName = ""
+    @State private var fileDrop = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1153,6 +1154,28 @@ struct FolderBrowser: View {
         .background(ChromePalette.panel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("Folder grid")
+        .onDrop(of: [.fileURL], isTargeted: $fileDrop) { providers in
+            guard onScreen, model.showsFolderGrid, model.folderURL != nil else { return false }
+            let incoming = providers
+            Task { @MainActor in
+                let urls = await FolderDrop.fileURLs(from: incoming)
+                model.importDroppedFiles(urls)
+            }
+            return true
+        }
+        .overlay {
+            if fileDrop {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(ChromePalette.toolActive, lineWidth: 2)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .center) {
+            if let meter = model.importMeter {
+                ImportProgressCard(meter: meter)
+            }
+        }
         .alert("Rename", isPresented: renamePresented) {
             TextField("File name", text: $renameName)
             Button("Rename") {

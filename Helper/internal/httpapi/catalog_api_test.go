@@ -83,6 +83,20 @@ func TestDatingRoutesDoNotMoveBytes(t *testing.T) {
 	if late.StatusCode != http.StatusOK || !bytesContain(lateBody, "redlate") || !bytesContain(lateBody, "redeye") || !bytesContain(lateBody, "redtwo") || bytesContain(lateBody, "keepuid") {
 		t.Fatalf("name past page %d %s", late.StatusCode, lateBody)
 	}
+	exact := authorizedGet(t, client, base+"/v1/assets?path="+urlQuery("Photos/old/z-red-eye-late.jpg"))
+	exactBody := readAll(t, exact)
+	if exact.StatusCode != http.StatusOK || !bytesContain(exactBody, "redlate") || bytesContain(exactBody, "redeye") || bytesContain(exactBody, "fill000") {
+		t.Fatalf("path %d %s", exact.StatusCode, exactBody)
+	}
+	missingPath := authorizedGet(t, client, base+"/v1/assets?path="+urlQuery("Photos/old/missing.jpg"))
+	missingBody := readAll(t, missingPath)
+	if missingPath.StatusCode != http.StatusOK || missingBody != `{"nextCursor":"","rows":[]}` && missingBody != `{"rows":[],"nextCursor":""}` {
+		t.Fatalf("missing path %d %s", missingPath.StatusCode, missingBody)
+	}
+	badPath := authorizedGet(t, client, base+"/v1/assets?path="+urlQuery("Photos/../secret.jpg"))
+	if badPath.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad path %d", badPath.StatusCode)
+	}
 	if _, err := catalog.Write.Exec(`
 		INSERT INTO assets (
 			uid, rel_path, byte_size, ext, media_class, reorg_policy, phase,

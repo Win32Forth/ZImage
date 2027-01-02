@@ -699,6 +699,16 @@ nonisolated enum FolderOrganize {
         return try? JSONSerialization.data(withJSONObject: body)
     }
 
+    /// The folder named in Organize status. `Photos/2024` is `2024`. A nested folder keeps the path under Photos.
+    static func placeName(_ displayFolder: String) -> String {
+        let root = "Photos"
+        if displayFolder == root { return root }
+        let prefix = root + "/"
+        guard displayFolder.hasPrefix(prefix) else { return displayFolder }
+        let rest = String(displayFolder.dropFirst(prefix.count))
+        return rest.isEmpty ? root : rest
+    }
+
     static func summary(
         reviewed: Int,
         dated: Int,
@@ -712,22 +722,28 @@ nonisolated enum FolderOrganize {
         eventMoved: Int = 0,
         eventBlocked: Int = 0,
         eventStayed: Int = 0,
-        eventFailed: Int = 0
+        eventFailed: Int = 0,
+        folder: String = ""
     ) -> String {
         let done = reviewed + dated + stayed
         if done == 0, eventMoved + eventBlocked + eventStayed + eventFailed > 0 {
-            return eventSummary(moved: eventMoved, blocked: eventBlocked, stayed: eventStayed, failed: eventFailed, stopped: stopped)
+            let events = eventSummary(moved: eventMoved, blocked: eventBlocked, stayed: eventStayed, failed: eventFailed, stopped: stopped)
+            return named(folder, events)
         }
         let photos = done == 1 ? "photo" : "photos"
         let lead: String
         if stopped {
             lead = done == 0
-                ? "Organize stopped before any photo was moved."
-                : "Organize stopped after \(done) \(photos)."
+                ? named(folder, "Organize stopped before any photo was moved.")
+                : "Organize\(folder.isEmpty ? "" : " \(folder)") stopped after \(done) \(photos)."
         } else if pages > 1 {
-            lead = "Organized \(pages) pages, \(done) \(photos)."
+            lead = folder.isEmpty
+                ? "Organized \(pages) pages, \(done) \(photos)."
+                : "Organized \(folder) with \(pages) pages, \(done) \(photos)."
         } else {
-            lead = "Organized the first page, \(done) \(photos)."
+            lead = folder.isEmpty
+                ? "Organized the first page, \(done) \(photos)."
+                : "Organized \(folder) with the first page, \(done) \(photos)."
         }
         var parts = [lead]
         if reviewed > 0 {
@@ -761,6 +777,15 @@ nonisolated enum FolderOrganize {
             parts.append(events)
         }
         return parts.joined(separator: " ")
+    }
+
+    /// Puts the folder immediately after Organize. A sentence that already starts there keeps one Organize.
+    private static func named(_ folder: String, _ sentence: String) -> String {
+        guard !folder.isEmpty, !sentence.isEmpty else { return sentence }
+        if sentence.hasPrefix("Organize ") {
+            return "Organize \(folder)" + sentence.dropFirst("Organize".count)
+        }
+        return "Organize \(folder). \(sentence)"
     }
 
     private static func eventSummary(moved: Int, blocked: Int, stayed: Int, failed: Int, stopped: Bool) -> String {

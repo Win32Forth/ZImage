@@ -486,13 +486,25 @@ func (s *Server) assets(w http.ResponseWriter, r *http.Request) {
 	if q.Get("review") == "1" {
 		query += ` AND (capture_confidence < 0.70 OR rel_path LIKE 'Photos/_Review/%')`
 	}
-	if text := q.Get("q"); text != "" {
-		query += " AND rel_path LIKE ? ESCAPE '\\'"
-		args = append(args, likeContains(text))
-	}
-	if name := q.Get("name"); name != "" {
-		query += " AND rel_path LIKE ? ESCAPE '\\'"
-		args = append(args, likeContains(name))
+	// path is one catalog file. Equality uses the unique rel_path index.
+	// q and name are contains-matches and read the catalog from the first id.
+	if rawPath := strings.TrimSpace(q.Get("path")); rawPath != "" {
+		exact, ok := cleanFocus(rawPath)
+		if !ok || exact == "" || !strings.Contains(exact, "/") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path"})
+			return
+		}
+		query += ` AND rel_path = ?`
+		args = append(args, exact)
+	} else {
+		if text := q.Get("q"); text != "" {
+			query += " AND rel_path LIKE ? ESCAPE '\\'"
+			args = append(args, likeContains(text))
+		}
+		if name := q.Get("name"); name != "" {
+			query += " AND rel_path LIKE ? ESCAPE '\\'"
+			args = append(args, likeContains(name))
+		}
 	}
 	switch q.Get("media") {
 	case "":

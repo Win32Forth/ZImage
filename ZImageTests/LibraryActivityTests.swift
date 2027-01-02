@@ -196,7 +196,7 @@ final class MoveDuringRescanTests: XCTestCase {
         let dated = root.appendingPathComponent("Photos/1999/1999-03-02/a.jpg")
         XCTAssertEqual(try Data(contentsOf: dated), Data("a".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: parked.path))
-        let organized = "Organized the first page, 1 photo. 1 went to a date folder."
+        let organized = "Organized Inbox with the first page, 1 photo. 1 went to a date folder."
         XCTAssertEqual(browser.notice, organized)
         XCTAssertFalse(browser.organizeBusy)
         gate.release()
@@ -247,7 +247,7 @@ final class OrganizeContinuesTests: XCTestCase {
         let moved = try FileManager.default.contentsOfDirectory(atPath: day.path)
         XCTAssertEqual(moved.count, count)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
-        XCTAssertEqual(browser.notice, "Organized 2 pages, \(count) photos. \(count) went to date folders.")
+        XCTAssertEqual(browser.notice, "Organized Inbox with 2 pages, \(count) photos. \(count) went to date folders.")
         XCTAssertEqual(script.fullRescans, 0)
         XCTAssertFalse(browser.organizeBusy)
         let queued = LibraryActivity.load(root: root).flatMap(\.paths)
@@ -286,7 +286,7 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/_Review/ancient.pict")), Data("old".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: pict.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: undated.path))
-        XCTAssertEqual(browser.notice, "Organized the first page, 2 photos. 1 went to Photos/_Review. 1 went to a date folder.")
+        XCTAssertEqual(browser.notice, "Organized Inbox with the first page, 2 photos. 1 went to Photos/_Review. 1 went to a date folder.")
     }
 
     func testReviewFolderUsesTheFileDate() async throws {
@@ -314,7 +314,7 @@ final class OrganizeContinuesTests: XCTestCase {
         let moved = root.appendingPathComponent("Photos/1999/1999-03-14/old.pict")
         XCTAssertEqual(try Data(contentsOf: moved), Data("pict".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: pict.path))
-        XCTAssertEqual(browser.notice, "Organized the first page, 1 photo. 1 went to a date folder.")
+        XCTAssertEqual(browser.notice, "Organized _Review with the first page, 1 photo. 1 went to a date folder.")
     }
 
     func testDatedVideoGoesToTheVideoFolderAndAnUndatedVideoStays() async throws {
@@ -387,7 +387,7 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: deeper.path))
-        XCTAssertEqual(browser.notice, "Organized 3 pages, 3 photos. 3 went to date folders.")
+        XCTAssertEqual(browser.notice, "Organized Photos Library Dad/originals with 3 pages, 3 photos. 3 went to date folders.")
     }
 
     func testYesOnAFolderOfFoldersReadsTheFirstPageOnly() async throws {
@@ -418,7 +418,7 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(moved.count, FolderPage.limit)
         XCTAssertTrue(FileManager.default.fileExists(atPath: bucket.appendingPathComponent("photo-200.jpg").path))
         XCTAssertEqual(try Data(contentsOf: extra), Data("b".utf8))
-        XCTAssertEqual(browser.notice, "Organized the first page, \(FolderPage.limit) photos. \(FolderPage.limit) went to date folders.")
+        XCTAssertEqual(browser.notice, "Organized originals with the first page, \(FolderPage.limit) photos. \(FolderPage.limit) went to date folders.")
     }
 
     func testYesLeavesASubfolderWhenTheOpenFolderHasPhotos() async throws {
@@ -442,7 +442,7 @@ final class OrganizeContinuesTests: XCTestCase {
         await browser.organizeDisplayFolder(repeating: false)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Photos/1999/1999-03-02/a.jpg")), Data("a".utf8))
         XCTAssertEqual(try Data(contentsOf: child), Data("b".utf8))
-        XCTAssertEqual(browser.notice, "Organized the first page, 1 photo. 1 went to a date folder.")
+        XCTAssertEqual(browser.notice, "Organized Inbox with the first page, 1 photo. 1 went to a date folder.")
     }
 
     func testContinueMovesEventFoldersWithoutChangingWhatIsInside() async throws {
@@ -500,7 +500,7 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertEqual(browser.displayFolder, "Photos/Photos 2023")
         XCTAssertEqual(
             browser.notice,
-            "Organized the first page, 1 photo. 1 went to a date folder. Moved 3 event folders into their year folders."
+            "Organized Photos 2023 with the first page, 1 photo. 1 went to a date folder. Moved 3 event folders into their year folders."
         )
     }
 
@@ -531,10 +531,10 @@ final class OrganizeContinuesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/1999/1999-03-02/top.jpg").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Photos/1999/1999-03-02/shot.jpg").path))
         XCTAssertEqual(browser.displayFolder, "Photos/2023/2023-11-18 Chili Cookoff")
-        XCTAssertEqual(browser.notice, "Moved 1 event folder into its year folder.")
+        XCTAssertEqual(browser.notice, "Organize Photos 2023/20231118_100_PANA Chili Cookoff. Moved 1 event folder into its year folder.")
         await browser.organizeDisplayFolder(repeating: true)
         XCTAssertEqual(try Data(contentsOf: moved), Data("shot".utf8))
-        XCTAssertEqual(browser.notice, "The event folder is already in its year folder.")
+        XCTAssertEqual(browser.notice, "Organize 2023/2023-11-18 Chili Cookoff. The event folder is already in its year folder.")
         XCTAssertEqual(browser.displayFolder, "Photos/2023/2023-11-18 Chili Cookoff")
     }
 

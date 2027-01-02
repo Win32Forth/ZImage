@@ -880,6 +880,8 @@ final class LibraryBrowser {
     private(set) var organizeBusy = false
     /// Set by Stop. The photo already being read or moved finishes. The next one stays.
     private var organizeStop = false
+    /// The folder Organize started on, as shown after the word Organize. Empty when Organize is idle.
+    private var organizePlace = ""
     /// The Organize bar. The Status panel reads it. Nil hides that task.
     @ObservationIgnored private var organizeWork: UUID?
     private(set) var organizeMeter: TouchupMeter? {
@@ -938,6 +940,11 @@ final class LibraryBrowser {
     var moveSubfolder = false
     /// True while the merged TIFF is being written. The preview does not set this.
     private(set) var mergeBusy = false
+    /// The panorama bar. Nil hides that task. The finished sentence is a result.
+    @ObservationIgnored private var panoramaWork: UUID?
+    @ObservationIgnored private var panoramaMeter: TouchupMeter? {
+        didSet { panoramaWork = WorkEngine.shared.reflect(existing: panoramaWork, meter: panoramaMeter, lane: .file, priority: .user) }
+    }
     /// True while Build previews is storing previews for the folder on screen.
     @ObservationIgnored private var previewBuildWork: UUID?
     private(set) var folderPreviewBuildBusy = false {
@@ -995,6 +1002,12 @@ final class LibraryBrowser {
         didSet { moveWork = WorkEngine.shared.reflect(existing: moveWork, meter: moveMeter, lane: .file, priority: .user) }
     }
     private var rescanGeneration = 0
+    /// Import choices. The copy itself uses `importMeter` and leaves the window usable.
+    var showsImportPanel = false
+    /// The file being copied. Nil when Import is not copying.
+    private(set) var importMeter: TouchupMeter?
+    private(set) var importRunning = false
+    private var importGeneration = 0
     private(set) var rows: [LibraryAsset] = []
     private(set) var reviewRows: [LibraryAsset] = []
     private(set) var events: [LibraryEvent] = []
@@ -1139,10 +1152,15 @@ final class LibraryBrowser {
         selectedEventUID = nil
         notice = nil
         rescanGeneration += 1
+        importGeneration += 1
+        importRunning = false
+        importMeter = nil
+        showsImportPanel = false
         rescanBusy = false
         moveBusy = false
         organizeBusy = false
         organizeStop = false
+        organizePlace = ""
         cleanBusy = false
         organizeMeter = nil
         indexBusy = false
@@ -2693,8 +2711,10 @@ final class LibraryBrowser {
         organizeStop = true
         if let meter = organizeMeter {
             showOrganize(status: "Stopping after the current photo", done: meter.done, total: meter.total)
-        } else {
+        } else if organizePlace.isEmpty {
             notice = "Stopping after the current photo."
+        } else {
+            notice = "Organize \(organizePlace). Stopping after the current photo."
         }
     }
 
@@ -2734,17 +2754,20 @@ final class LibraryBrowser {
                 FolderMediaScan.list(libraryRoot: root, folder: folder, name: nil)?.subfolders ?? []
             }.value
             guard displayFolder != DisplayFolder.root, !children.isEmpty else {
-                notice = "This folder has no photos or videos on the first page."
+                notice = "Organize \(FolderOrganize.placeName(displayFolder)). This folder has no photos or videos on the first page."
                 return
             }
         }
         let descend = displayFolder != DisplayFolder.root && (repeating || openedEmpty)
+        let place = FolderOrganize.placeName(displayFolder)
+        organizePlace = place
         organizeBusy = true
         organizeKeepsNotice = true
         organizeStop = false
         defer {
             organizeBusy = false
             organizeStop = false
+            organizePlace = ""
             organizeMeter = nil
             if let notice, !notice.isEmpty {
                 WorkEngine.shared.record(title: "Organize", message: notice, failed: false)
@@ -2790,7 +2813,8 @@ final class LibraryBrowser {
                 eventMoved: eventMoved,
                 eventBlocked: eventBlocked,
                 eventStayed: eventStayed,
-                eventFailed: eventFailed
+                eventFailed: eventFailed,
+                folder: place
             )
             return
         }
@@ -2859,8 +2883,8 @@ final class LibraryBrowser {
         let events = eventMoved + eventBlocked + eventStayed + eventFailed
         if pages == 0, events == 0 {
             notice = stopped
-                ? "Organize stopped before any photo was moved."
-                : "This folder has no photos or videos on the first page."
+                ? "Organize \(place) stopped before any photo was moved."
+                : "Organize \(place). This folder has no photos or videos on the first page."
             return
         }
         let done = FolderOrganize.summary(
@@ -2876,7 +2900,8 @@ final class LibraryBrowser {
             eventMoved: eventMoved,
             eventBlocked: eventBlocked,
             eventStayed: eventStayed,
-            eventFailed: eventFailed
+            eventFailed: eventFailed,
+            folder: place
         )
         if needsReload {
             organizeMeter = nil
@@ -3329,7 +3354,8 @@ final class LibraryBrowser {
 
     private func showOrganize(status: String, done: Int, total: Int) {
         let fraction = total > 0 ? min(1, max(0, Double(done) / Double(total))) : nil
-        let meter = TouchupMeter(title: "Organize. \(status)", done: done, total: total, fraction: fraction)
+        let title = organizePlace.isEmpty ? "Organize. \(status)" : "Organize \(organizePlace). \(status)"
+        let meter = TouchupMeter(title: title, done: done, total: total, fraction: fraction)
         organizeMeter = meter
         notice = rescanProgressCaption(meter)
     }
@@ -3495,69 +3521,150 @@ final class LibraryBrowser {
         displayFolder.caseInsensitiveCompare(folder) == .orderedSame
     }
 
-    /// Copies dropped photos and PDFs into the folder on screen, then lists those files.
-    /// The file that was dropped stays in its original place.
+    /// Opens the chooser. The selected folder is the destination unless each photo uses its own date.
+    func beginImport() {
+        guard !isMirror else {
+            notice = FolderDrop.mirrorNotice
+            return
+        }
+        guard !importRunning else {
+            notice = FolderImport.busyNotice
+            return
+        }
+        showsImportPanel = true
+    }
+
+    /// Copies the chosen photos. `useSelectedFolder` uses the folder on screen. Otherwise each photo uses its date.
+    func importChosen(_ urls: [URL], useSelectedFolder: Bool) {
+        showsImportPanel = false
+        guard !urls.isEmpty else { return }
+        if useSelectedFolder {
+            guard let folder = importFolder() else { return }
+            startImport(urls, folder: folder)
+        } else {
+            startImport(urls, folder: nil)
+        }
+    }
+
+    /// True when the folder on screen can receive a copy.
+    func canImportIntoSelectedFolder() -> Bool {
+        importFolder() != nil
+    }
+
+    /// The folder on screen, when it is inside Photos and is not a shelf.
+    func importFolderTitle() -> String {
+        if let folder = importFolder() { return folder }
+        if FolderImport.shelf(displayFolder) { return FolderImport.shelfNotice }
+        if displayFolder == DisplayFolder.root { return FolderImport.rootNotice }
+        return DisplayFolder.outsidePhotos
+    }
+
+    private func importFolder() -> String? {
+        guard DisplayFolder.needle(displayFolder) != nil else { return nil }
+        guard displayFolder != DisplayFolder.root else { return nil }
+        guard !FolderImport.shelf(displayFolder) else { return nil }
+        return displayFolder
+    }
+
+    /// Copies dropped photos into the folder on screen. The file that was dropped stays in its original place.
+    /// The catalog records the copies after the progress card closes.
     func importDroppedFiles(_ urls: [URL]) {
         guard !isMirror else {
             notice = FolderDrop.mirrorNotice
             return
         }
-        guard librarySection == "Photos" else { return }
-        guard !moveBusy, !mergeBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
-            notice = FolderDrop.busyNotice
+        guard !importRunning else {
+            notice = FolderImport.busyNotice
             return
         }
-        let folder = displayFolder
-        guard DisplayFolder.needle(folder) != nil else {
-            notice = DisplayFolder.outsidePhotos
+        guard let folder = importFolder() else {
+            notice = importFolderTitle()
             return
         }
-        moveBusy = true
-        notice = "Copying into \(folder)."
+        startImport(urls, folder: folder)
+    }
+
+    /// `folder` nil files each photo by its date and creates that day folder.
+    private func startImport(_ urls: [URL], folder: String?) {
+        guard !importRunning else {
+            notice = FolderImport.busyNotice
+            return
+        }
+        importRunning = true
+        importGeneration += 1
+        let generation = importGeneration
         let root = libraryRoot
+        let batch = Array(urls.prefix(FolderDrop.cap))
+        let overflow = urls.count - batch.count
         Task {
-            let outcome = await Task.detached(priority: .userInitiated) {
-                FolderDrop.copy(urls: urls, libraryRoot: root, folder: folder)
-            }.value
-            moveBusy = false
-            let line = FolderDrop.finished(folder: folder, outcome: outcome)
+            var outcome = FolderDrop.Outcome()
+            if overflow > 0 { outcome.failed += overflow }
+            let cache = FolderImport.YearCache()
+            for (index, url) in batch.enumerated() {
+                guard generation == self.importGeneration else { break }
+                let name = url.lastPathComponent
+                self.importMeter = TouchupMeter(
+                    title: "Copying \(name)",
+                    done: index,
+                    total: batch.count,
+                    fraction: batch.isEmpty ? nil : Double(index) / Double(batch.count)
+                )
+                self.notice = "Copying \(index + 1) of \(batch.count). \(name)"
+                await Task.yield()
+                let step = await Task.detached(priority: .userInitiated) {
+                    FolderImport.copyOne(url: url, libraryRoot: root, folder: folder, cache: cache)
+                }.value
+                FolderDrop.merge(&outcome, step)
+            }
+            guard generation == self.importGeneration else { return }
+            self.importMeter = nil
+            self.importRunning = false
+            let line = FolderImport.summary(outcome: outcome)
+            self.notice = line
             guard !outcome.copied.isEmpty else {
-                notice = line
+                WorkEngine.shared.record(title: "Import", message: line, failed: outcome.failed > 0 || outcome.missingFolder)
                 return
             }
             for relative in outcome.copied {
-                mirrorCopiedPhoto(relative: relative)
+                self.mirrorCopiedPhoto(relative: relative)
             }
-            await catalogDroppedFiles(outcome.copied, folder: folder, line: line)
+            self.refreshFolderTree(for: outcome.directories)
+            WorkEngine.shared.record(title: "Import", message: line, failed: false)
+            let refresh = outcome.directories
+            await self.catalogImportedFiles(outcome.copied, refresh: refresh)
         }
     }
 
-    /// Lists the files just copied. A full folder walk is not started.
-    private func catalogDroppedFiles(_ paths: [String], folder: String, line: String) async {
-        guard let generation = beginRescan(folder: folder) else {
-            notice = line + " " + FolderDrop.catalogNotice
-            return
-        }
-        resetFolderPages()
-        let ok = await runFolderRescan(
-            generation: generation,
-            folder: folder,
-            announce: false,
-            reloadGrid: true,
-            pagePaths: paths
+    /// Lists the copied paths. A running catalog drain keeps going. This does not set a busy flag.
+    private func catalogImportedFiles(_ paths: [String], refresh folders: [String]) async {
+        let root = libraryRoot
+        await Task.detached(priority: .utility) {
+            LibraryActivity.enqueue(paths: paths, root: root)
+        }.value
+        notice = "Recording the imported photos in the catalog."
+        await drainActivities(
+            quietResult: false,
+            doneNote: "Recorded the imported photos in the catalog."
         )
-        guard generation == rescanGeneration else { return }
-        if ok {
-            finishRescan(generation: generation, notice: line)
-            guard showsFolder(folder) else { return }
-            await showLastFolderPage()
-            if let path = paths.last,
-               let asset = rows.first(where: { $0.relPath == path }) {
-                selectRow(asset.uid, shift: false, order: rows.map(\.uid))
-            }
-        } else {
-            finishRescan(generation: generation, notice: line + " " + FolderDrop.catalogNotice)
+        while activityDrainDepth > 0, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
         }
+        if LibraryActivity.hasWork(root: libraryRoot), activityDrainDepth == 0, !Task.isCancelled {
+            await drainActivities(
+                quietResult: false,
+                doneNote: "Recorded the imported photos in the catalog."
+            )
+        }
+        if LibraryActivity.hasWork(root: libraryRoot) {
+            notice = "The catalog will record the imported photos when the rescan can write."
+        } else {
+            notice = "Recorded the imported photos in the catalog."
+        }
+        guard let open = folders.first(where: { showsFolder($0) }), open != DisplayFolder.root else { return }
+        guard showsFolder(open) else { return }
+        let key = "photo|\(open)|\(nameFilter)"
+        if folderListKey == key { folderListKey = "" }
+        await reload(media: "photo")
     }
 
     /// Checks the photos on this page. It does not walk the folder or its subfolders.
@@ -3788,7 +3895,8 @@ final class LibraryBrowser {
     private func drainActivities(
         generation: Int? = nil,
         progress: ((Int, Int) -> Void)? = nil,
-        quietResult: Bool = false
+        quietResult: Bool = false,
+        doneNote: String = "Recorded the move in the catalog."
     ) async {
         let token = generation ?? activityGeneration
         activityDrainDepth += 1
@@ -3807,7 +3915,7 @@ final class LibraryBrowser {
             } else if waiting {
                 endCatalog(message: "The catalog will record this move when the rescan can write it.", failed: true)
             } else {
-                endCatalog(message: "Recorded the move in the catalog.", failed: false)
+                endCatalog(message: doneNote, failed: false)
             }
         }
         let pages = await Task.detached(priority: .utility) {
@@ -5006,6 +5114,49 @@ final class LibraryBrowser {
         return .ready(files: files, directory: first.deletingLastPathComponent(), folder: name)
     }
 
+    /// The selected stills when they can be stitched. Fewer than 2, or more than 12, is refused.
+    func panoramaSelection() -> HDRLookup {
+        guard !isMirror else { return .refused("Merge is not available on the mirror.") }
+        guard !mergeBusy, !moveBusy, !dateBusy, !organizeBusy, !removalBusy, !cleanBusy, !rescanBusy else {
+            return .refused("An export is already running.")
+        }
+        let assets = mergeTargets()
+        if let reason = PanoramaMerge.refusal(count: assets.count) {
+            return .refused(reason)
+        }
+        var files: [URL] = []
+        var folder: String?
+        for asset in assets {
+            guard let relative = asset.relPath, let url = fileURL(for: asset) else {
+                return .refused("The photos could not be read.")
+            }
+            let parent = (relative as NSString).deletingLastPathComponent
+            if let folder, folder != parent {
+                return .refused("Select photos in the same folder.")
+            }
+            folder = parent
+            files.append(url)
+        }
+        let paths = Set(files.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        guard paths.count == files.count, let first = files.first else {
+            return .refused("Select different photos.")
+        }
+        let name = folder.flatMap { $0.isEmpty ? nil : $0 } ?? displayFolder
+        return .ready(files: files, directory: first.deletingLastPathComponent(), folder: name)
+    }
+
+    /// Writes the panorama TIFF, then records that one new file the way a join does.
+    func mergePanorama(files: [URL], directory: URL, folder: String) {
+        guard claimMergeWrite(notice: "Merging the panorama.") else { return }
+        panoramaMeter = TouchupMeter(title: "Panorama", done: 0, total: 0, fraction: nil)
+        Task {
+            let result = await Task.detached {
+                PanoramaMerge.perform(files: files, directory: directory)
+            }.value
+            await self.finishPanoramaWrite(result, folder: folder)
+        }
+    }
+
     /// Writes the HDR TIFF, then records that one new file the way a join does.
     func mergeHDR(files: [URL], directory: URL, folder: String, deghost: Bool) {
         guard claimMergeWrite(notice: "Merging the HDR photos.") else { return }
@@ -5063,6 +5214,23 @@ final class LibraryBrowser {
             await rescanMovedFolders([folder], notice: "Merged into \(name).")
         case .failure(let error):
             notice = error.message
+        }
+    }
+
+    /// Clears the write and records the new TIFF. The other files in the folder stay unexamined.
+    func finishPanoramaWrite(_ result: Result<PanoramaMerge.Report, PanoramaMergeFailure>, folder: String) async {
+        mergeBusy = false
+        panoramaMeter = nil
+        switch result {
+        case .success(let report):
+            notice = report.note
+            WorkEngine.shared.record(title: "Panorama", message: report.note, failed: false)
+            let relative = (folder as NSString).appendingPathComponent(report.fileName)
+            mirrorCopiedPhoto(relative: relative)
+            await indexAddedFile(relative, notice: report.note)
+        case .failure(let error):
+            notice = error.message
+            WorkEngine.shared.record(title: "Panorama", message: error.message, failed: true)
         }
     }
 

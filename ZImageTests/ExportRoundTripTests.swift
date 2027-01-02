@@ -610,3 +610,68 @@ final class ExportRoundTripTests: XCTestCase {
         return Double(pixel[0]) / 255
     }
 }
+
+final class ExportSizeTests: XCTestCase {
+    private let context = TonePipeline.makeContext()
+
+    func testLongerSideChoosesWidthOrHeight() {
+        XCTAssertEqual(StillExporter.fittedSize(width: 4000, height: 3000, maxLongEdge: nil).width, 4000)
+        XCTAssertEqual(StillExporter.fittedSize(width: 4000, height: 3000, maxLongEdge: nil).height, 3000)
+        XCTAssertEqual(StillExporter.fittedSize(width: 4000, height: 3000, maxLongEdge: 2000).width, 2000)
+        XCTAssertEqual(StillExporter.fittedSize(width: 4000, height: 3000, maxLongEdge: 2000).height, 1500)
+        XCTAssertEqual(StillExporter.fittedSize(width: 3000, height: 4000, maxLongEdge: 2000).width, 1500)
+        XCTAssertEqual(StillExporter.fittedSize(width: 3000, height: 4000, maxLongEdge: 2000).height, 2000)
+        XCTAssertEqual(StillExporter.fittedSize(width: 800, height: 600, maxLongEdge: 2000).width, 800)
+        XCTAssertEqual(StillExporter.fittedSize(width: 800, height: 600, maxLongEdge: 2000).height, 600)
+        XCTAssertNil(ExportRequest.standard(.jpeg).maxLongEdge)
+        XCTAssertNil(ExportSizeChoice.full.maxLongEdge(custom: 2048))
+        XCTAssertEqual(ExportSizeChoice.pixels(1920).maxLongEdge(custom: 2048), 1920)
+        XCTAssertEqual(ExportSizeChoice.custom.maxLongEdge(custom: 1600), 1600)
+        XCTAssertEqual(FolderExportWorker.summary(wrote: 40, failed: 0, folder: "2024"), "Exported 40 photos into 2024.")
+        XCTAssertEqual(FolderExportWorker.summary(wrote: 1, failed: 0, folder: "Album"), "Exported 1 photo into Album.")
+        XCTAssertEqual(
+            FolderExportWorker.summary(wrote: 38, failed: 2, folder: "Album"),
+            "Exported 38 photos into Album. 2 photos could not be exported."
+        )
+        XCTAssertEqual(FolderExportWorker.summary(wrote: 0, failed: 1, folder: "Album"), "The photo could not be exported.")
+        XCTAssertEqual(FolderExportWorker.summary(wrote: 3156, failed: 0, folder: "2024"), "Exported 3,156 photos into 2024.")
+    }
+
+    func testExportLimitsTheLongerSideAndLeavesASmallerPicture() throws {
+        let wide = CIImage(color: CIColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 40, height: 20))
+        let tall = CIImage(color: CIColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 20, height: 40))
+        var limited = ExportRequest.standard(.jpeg)
+        limited.maxLongEdge = 10
+        let wideURL = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-long-wide.jpg")
+        let tallURL = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-long-tall.jpg")
+        let fullURL = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-long-full.jpg")
+        try? FileManager.default.removeItem(at: wideURL)
+        try? FileManager.default.removeItem(at: tallURL)
+        try? FileManager.default.removeItem(at: fullURL)
+        try StillExporter.write(image: wide, request: limited, to: wideURL, context: context)
+        try StillExporter.write(image: tall, request: limited, to: tallURL, context: context)
+        try StillExporter.write(image: wide, request: .standard(.jpeg), to: fullURL, context: context)
+        XCTAssertEqual(try pixelSize(wideURL).width, 10)
+        XCTAssertEqual(try pixelSize(wideURL).height, 5)
+        XCTAssertEqual(try pixelSize(tallURL).width, 5)
+        XCTAssertEqual(try pixelSize(tallURL).height, 10)
+        XCTAssertEqual(try pixelSize(fullURL).width, 40)
+        XCTAssertEqual(try pixelSize(fullURL).height, 20)
+        limited.maxLongEdge = 100
+        let stayURL = FileManager.default.temporaryDirectory.appendingPathComponent("zimage-long-stay.jpg")
+        try? FileManager.default.removeItem(at: stayURL)
+        try StillExporter.write(image: wide, request: limited, to: stayURL, context: context)
+        XCTAssertEqual(try pixelSize(stayURL).width, 40)
+        XCTAssertEqual(try pixelSize(stayURL).height, 20)
+    }
+
+    private func pixelSize(_ url: URL) throws -> (width: Int, height: Int) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+        let height = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+        return (try XCTUnwrap(width), try XCTUnwrap(height))
+    }
+}

@@ -87,6 +87,25 @@ final class FolderOrganizeTests: XCTestCase {
             FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 0, stopped: true),
             "Organize stopped before any photo was moved."
         )
+        XCTAssertEqual(FolderOrganize.placeName("Photos"), "Photos")
+        XCTAssertEqual(FolderOrganize.placeName("Photos/2024"), "2024")
+        XCTAssertEqual(FolderOrganize.placeName("Photos/Photos Library Dad/originals/2"), "Photos Library Dad/originals/2")
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 2, pages: 263, folder: "2024"),
+            "Organized 2024 with 263 pages, 2 photos. 2 stayed."
+        )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 1, duplicates: 0, stayed: 0, folder: "2024"),
+            "Organized 2024 with the first page, 1 photo. 1 went to a date folder."
+        )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 6, stopped: true, folder: "2024"),
+            "Organize 2024 stopped after 6 photos. 6 stayed. The rest were left in place."
+        )
+        XCTAssertEqual(
+            FolderOrganize.summary(reviewed: 0, dated: 0, duplicates: 0, stayed: 0, eventMoved: 1, folder: "Photos 2023"),
+            "Organize Photos 2023. Moved 1 event folder into its year folder."
+        )
     }
 
     func testMovePlacesTheFileAndADuplicatePreview() throws {

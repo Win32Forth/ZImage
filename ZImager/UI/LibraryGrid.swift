@@ -166,6 +166,11 @@ struct LibraryGrid: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .center) {
+            if let meter = browser.importMeter {
+                ImportProgressCard(meter: meter)
+            }
+        }
         .onDeleteCommand {
             guard live else { return }
             browser.deleteKey()

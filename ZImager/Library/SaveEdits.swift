@@ -136,6 +136,7 @@ nonisolated enum LibraryFlattenAdmit {
     }
 
     /// The catalog row for this file. A missing row is added by checking that one path, then read back.
+    /// The edits folder is not listed. Once the id is known, the TIFF path is that one sidecar.
     static func record(
         client: HelperClient,
         file: URL,
@@ -143,21 +144,6 @@ nonisolated enum LibraryFlattenAdmit {
         digest: String?,
         byteSize: Int?
     ) async -> Record? {
-        // This reads every sidecar. Callers run it off the main thread so the progress bar can draw.
-        if let recovered = FlattenedMaster.libraryWrite(
-            file: file,
-            uid: nil,
-            relativePath: nil,
-            blake3: digest,
-            byteSize: byteSize
-        ) {
-            return Record(
-                uid: recovered.uid,
-                relativePath: recovered.relativePath,
-                digest: recovered.blake3,
-                byteSize: recovered.byteSize
-            )
-        }
         let measured: (digest: String, count: Int)?
         if let digest, !digest.isEmpty, let byteSize {
             measured = (digest, byteSize)
@@ -169,22 +155,79 @@ nonisolated enum LibraryFlattenAdmit {
             }.value
         }
         guard let measured else { return nil }
-        if let existing = try? await client.asset(atRelativePath: target.relativePath),
-           let made = record(from: existing, measured: measured) {
-            return made
-        }
-        let call = await client.startFolderPageRescan(prefix: target.folder, paths: [target.relativePath])
-        guard case .status(let status) = call, status.applied, status.runState == "completed" else {
-            return nil
-        }
-        for _ in 0..<4 {
-            if let existing = try? await client.asset(atRelativePath: target.relativePath),
-               let made = record(from: existing, measured: measured) {
+        // A helper that just started is still walking the library and holds the catalog write.
+        // The exact read is tried again. A one-file add that did not finish is tried once more,
+        // then the path is read again, because the row can land after the first answer.
+        var silences = 0
+        var rescans = 0
+        while silences < 3 && rescans < 2 {
+            switch await lookup(client: client, relativePath: target.relativePath, measured: measured) {
+            case .found(let made):
+                return made
+            case .legacy:
+                return nil
+            case .unanswered:
+                silences += 1
+                try? await Task.sleep(for: .seconds(2))
+                continue
+            case .absent:
+                break
+            }
+            rescans += 1
+            let call = await client.startFolderPageRescan(
+                prefix: target.folder,
+                paths: [target.relativePath],
+                timeout: 180
+            )
+            if case .found(let made) = await lookup(client: client, relativePath: target.relativePath, measured: measured) {
                 return made
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            let settled = Self.rescanSettled(call)
+            if settled {
+                try? await Task.sleep(for: .milliseconds(250))
+                if case .found(let made) = await lookup(client: client, relativePath: target.relativePath, measured: measured) {
+                    return made
+                }
+                return nil
+            }
+            try? await Task.sleep(for: .seconds(2))
         }
         return nil
+    }
+
+    /// The page write finished. A busy or silent answer can still be followed by the new row.
+    private static func rescanSettled(_ call: FolderScanCall) -> Bool {
+        guard case .status(let status) = call else { return false }
+        return status.applied && status.runState == "completed"
+    }
+
+    /// A timed-out catalog read is not a missing row. Rescan runs only after the helper answers and the path is absent.
+    /// A helper that ignores `path` returns some other photograph. That is not this file, and it is not a reason to read the whole catalog.
+    private enum Lookup: Sendable {
+        case found(Record)
+        case absent
+        case legacy
+        case unanswered
+    }
+
+    private static func lookup(
+        client: HelperClient,
+        relativePath: String,
+        measured: (digest: String, count: Int)
+    ) async -> Lookup {
+        do {
+            let listed = try await client.assets(media: "photo", path: relativePath, timeout: 30, limit: 1)
+            if let existing = asset(relativePath: relativePath, rows: listed.rows),
+               let made = record(from: existing, measured: measured) {
+                return .found(made)
+            }
+            if listed.rows.isEmpty {
+                return .absent
+            }
+            return .legacy
+        } catch {
+            return .unanswered
+        }
     }
 
     private static func record(from asset: LibraryAsset, measured: (digest: String, count: Int)) -> Record? {

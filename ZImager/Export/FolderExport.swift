@@ -175,6 +175,31 @@ nonisolated enum FolderExportWorker {
         return context.createCGImage(image, from: extent, format: .RGBA8, colorSpace: space)
     }
 
+    /// The Status result for a folder export. The folder name is the destination's last path component.
+    static func summary(wrote: Int, failed: Int, folder: String) -> String {
+        let place = folder.isEmpty || folder == "/" ? "" : " into \(folder)"
+        if wrote <= 0 {
+            return failed == 1 ? "The photo could not be exported." : "\(count(max(failed, 0))) photos could not be exported."
+        }
+        let photos = wrote == 1 ? "1 photo" : "\(count(wrote)) photos"
+        let lead = "Exported \(photos)\(place)."
+        if failed <= 0 { return lead }
+        let missed = failed == 1 ? "1 photo could not be exported." : "\(count(failed)) photos could not be exported."
+        return "\(lead) \(missed)"
+    }
+
+    private static func count(_ value: Int) -> String {
+        let digits = String(value)
+        var out = ""
+        for (offset, character) in digits.enumerated() {
+            if offset > 0, (digits.count - offset) % 3 == 0 {
+                out.append(",")
+            }
+            out.append(character)
+        }
+        return out
+    }
+
     /// `stem.ext`, or `stem-2.ext` when that path is the original or already exists.
     static func destination(for file: URL, folder: URL, ext: String) -> URL? {
         let stem = file.deletingPathExtension().lastPathComponent

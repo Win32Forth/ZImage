@@ -163,6 +163,8 @@ nonisolated struct ExportRequest: Sendable {
     var tiffCompression: TIFFCompression
     var fileExtension: String
     var lossless: Bool = false
+    /// Nil keeps the picture's own size. A number limits the longer side, width or height, and does not enlarge.
+    var maxLongEdge: Int? = nil
 
     static func standard(_ container: ExportContainer, fileExtension: String? = nil) -> ExportRequest {
         ExportRequest(
@@ -244,6 +246,7 @@ nonisolated enum StillExporter {
         progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws {
         try InpaintPipeline.validateForExport(state)
+        let image = fitted(image, maxLongEdge: request.maxLongEdge)
         let extent = image.extent.integral
         guard extent.width >= 1, extent.height >= 1, extent.width.isFinite, extent.height.isFinite else {
             throw ExportError.cannotEncode(request.container.title)
@@ -328,6 +331,41 @@ nonisolated enum StillExporter {
             throw ExportError.cannotEncode("WebP")
         }
         return (data, width, height)
+    }
+
+    /// Pixel size after a long-edge limit. The longer side becomes `maxLongEdge`. The other side keeps the same proportion. A picture already smaller stays its own size.
+    static func fittedSize(width: Int, height: Int, maxLongEdge: Int?) -> (width: Int, height: Int) {
+        let w = max(1, width)
+        let h = max(1, height)
+        guard let cap = maxLongEdge, cap >= 1 else { return (w, h) }
+        let long = max(w, h)
+        guard long > cap else { return (w, h) }
+        if w >= h {
+            return (cap, max(1, Int((Double(h) * Double(cap) / Double(w)).rounded())))
+        }
+        return (max(1, Int((Double(w) * Double(cap) / Double(h)).rounded())), cap)
+    }
+
+    /// Scales so the longer side is at most `maxLongEdge`. Lanczos. A nil limit, or a picture already within it, is unchanged.
+    static func fitted(_ image: CIImage, maxLongEdge: Int?) -> CIImage {
+        let extent = image.extent.integral
+        guard extent.width >= 1, extent.height >= 1, extent.width.isFinite, extent.height.isFinite else { return image }
+        let sourceWidth = max(1, Int(extent.width.rounded()))
+        let sourceHeight = max(1, Int(extent.height.rounded()))
+        let target = fittedSize(width: sourceWidth, height: sourceHeight, maxLongEdge: maxLongEdge)
+        guard target.width != sourceWidth || target.height != sourceHeight else { return image }
+        let scale = CGFloat(target.width) / extent.width
+        let origin = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        let scaled: CIImage
+        if let filter = CIFilter(name: "CILanczosScaleTransform") {
+            filter.setValue(origin, forKey: kCIInputImageKey)
+            filter.setValue(Double(scale), forKey: kCIInputScaleKey)
+            filter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            scaled = filter.outputImage ?? origin.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        } else {
+            scaled = origin.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        return scaled.cropped(to: CGRect(x: 0, y: 0, width: target.width, height: target.height))
     }
 
     /// The rendered frame. `progress` counts finished tiles.

@@ -58,7 +58,7 @@ final class EditorModel {
     var mergePreviewAxis = PhotoMergeAxis.horizontal
     /// True while the two photos are being read, or while Merge is writing the TIFF.
     var mergePreviewBusy = false
-    /// True while HDR is writing its TIFF.
+    /// True while HDR or a panorama is writing its TIFF.
     var hdrBusy = false
     /// Fit keeps the whole join in view. 100% is one point per pixel.
     var mergePreviewFitted = true
@@ -93,6 +93,12 @@ final class EditorModel {
     var moveMeter: TouchupMeter? {
         didSet { moveWork = WorkEngine.shared.reflect(existing: moveWork, meter: moveMeter, lane: .file, priority: .user) }
     }
+    /// Import choices on Disk. Server uses the library browser's panel.
+    var showsDiskImportPanel = false
+    /// The Disk file being copied. Nil when Import is not copying.
+    private(set) var importMeter: TouchupMeter?
+    private(set) var importRunning = false
+    private var importGeneration = 0
     /// Words on that bar. "Reading this folder." while the names load, then "Reading previews. N of M."
     var folderPreviewProgress: String?
     var folderMessage: String?
@@ -334,6 +340,16 @@ final class EditorModel {
     }
     /// True while Export is writing a flattened TIFF at full size.
     var exportBusy = false
+    /// The folder-export bar. The Status panel reads it. Nil hides that task. The finished sentence is a result.
+    @ObservationIgnored private var exportWork: UUID?
+    @ObservationIgnored private var exportMeter: TouchupMeter? {
+        didSet { exportWork = WorkEngine.shared.reflect(existing: exportWork, meter: exportMeter, lane: .file, priority: .user) }
+    }
+    /// The panorama bar. Nil hides that task. The finished sentence is a result.
+    @ObservationIgnored private var panoramaWork: UUID?
+    @ObservationIgnored private var panoramaMeter: TouchupMeter? {
+        didSet { panoramaWork = WorkEngine.shared.reflect(existing: panoramaWork, meter: panoramaMeter, lane: .file, priority: .user) }
+    }
     @ObservationIgnored
     private var exportGeneration = 0
     @ObservationIgnored
@@ -1523,6 +1539,51 @@ final class EditorModel {
         }
     }
 
+    /// Stitches the selected stills into a TIFF in this folder. The originals stay.
+    func commitFolderPanorama() {
+        guard !showsDiskMergePreview, !mergePreviewBusy, !hdrBusy, !folderRotateBusy, !exportBusy else {
+            folderRotateNote = "An export is already running."
+            return
+        }
+        let stills = orderedMergeStills()
+        if let reason = PanoramaMerge.refusal(count: stills.count) {
+            folderRotateNote = reason
+            return
+        }
+        let folders = Set(stills.map {
+            $0.url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        })
+        guard folders.count == 1, let directory = folders.first else {
+            folderRotateNote = "Select photos in the same folder."
+            return
+        }
+        let paths = Set(stills.map { $0.url.standardizedFileURL.resolvingSymlinksInPath().path })
+        guard paths.count == stills.count else {
+            folderRotateNote = "Select different photos."
+            return
+        }
+        let files = stills.map(\.url)
+        hdrBusy = true
+        folderRotateNote = "Merging the panorama."
+        panoramaMeter = TouchupMeter(title: "Panorama", done: 0, total: 0, fraction: nil)
+        Task {
+            let result = await Task.detached {
+                PanoramaMerge.perform(files: files, directory: directory)
+            }.value
+            self.panoramaMeter = nil
+            self.hdrBusy = false
+            switch result {
+            case .success(let report):
+                self.folderRotateNote = report.note
+                WorkEngine.shared.record(title: "Panorama", message: report.note, failed: false)
+                self.reloadFolderListing()
+            case .failure(let error):
+                self.folderRotateNote = error.message
+                WorkEngine.shared.record(title: "Panorama", message: error.message, failed: true)
+            }
+        }
+    }
+
     private func scheduleMergePreview() {
         mergePreviewRenderToken += 1
         guard !mergePreviewRendering else { return }
@@ -2558,10 +2619,19 @@ final class EditorModel {
             }
         }
         let started = folder.startAccessingSecurityScopedResource()
+        let folderName = folder.lastPathComponent
         Task {
             var failed = 0
             for (index, url) in files.enumerated() {
-                self.folderRotateNote = "Exporting \(index + 1) of \(total)."
+                let name = url.lastPathComponent
+                self.exportMeter = TouchupMeter(
+                    title: "Export \(name)",
+                    done: index,
+                    total: total,
+                    fraction: total > 0 ? Double(index) / Double(total) : nil
+                )
+                self.folderRotateNote = "Exporting \(index + 1) of \(total). \(name)"
+                await Task.yield()
                 let key = self.sourceKey(url)
                 let wrote: Bool
                 if key == openKey, let openState, let openTIFF {
@@ -2600,14 +2670,11 @@ final class EditorModel {
             if started {
                 folder.stopAccessingSecurityScopedResource()
             }
+            self.exportMeter = nil
             self.folderRotateBusy = false
-            if failed == 0 {
-                self.folderRotateNote = nil
-            } else if failed == 1 {
-                self.folderRotateNote = "One photo could not be exported."
-            } else {
-                self.folderRotateNote = "\(failed) photos could not be exported."
-            }
+            let line = FolderExportWorker.summary(wrote: total - failed, failed: failed, folder: folderName)
+            self.folderRotateNote = line
+            WorkEngine.shared.record(title: "Export", message: line, failed: failed > 0 && failed == total)
         }
     }
 
@@ -3140,9 +3207,11 @@ final class EditorModel {
         }
         do {
             try StillExporter.write(image: toned, state: state, request: request, to: url, context: toneContext)
+            WorkEngine.shared.record(title: "Export", message: "Exported \(url.lastPathComponent).", failed: false)
         } catch {
             try? FileManager.default.removeItem(at: url)
             presentAlert(error.localizedDescription)
+            WorkEngine.shared.record(title: "Export", message: error.localizedDescription, failed: true)
         }
     }
 
@@ -3215,12 +3284,14 @@ final class EditorModel {
                 }
                 self.finishFlattenedExport(generation: generation, ownsMeter: ownsMeter)
                 self.presentAlert(error.localizedDescription)
+                WorkEngine.shared.record(title: "Export", message: error.localizedDescription, failed: true)
                 return
             }
             if started {
                 url.stopAccessingSecurityScopedResource()
             }
             self.finishFlattenedExport(generation: generation, ownsMeter: ownsMeter)
+            WorkEngine.shared.record(title: "Export", message: "Exported \(url.lastPathComponent).", failed: false)
         }
     }
 
@@ -3229,6 +3300,7 @@ final class EditorModel {
         exportGeneration += 1
         exportBusy = false
         if ownsMeter, touchupMeterTicket == nil, !touchupReplayInFlight {
+            touchupMeter = TouchupMeter(title: "Exporting the photograph", done: 0, total: 0, fraction: nil)
             touchupMeter = nil
         }
     }
@@ -3419,6 +3491,71 @@ final class EditorModel {
         previewJPEGByPath = [:]
         editedPreviewData = [:]
         preparePreviews(for: folderEntries, generation: folderGeneration)
+    }
+
+    /// Opens the chooser. Copies land in the folder selected in the folder list.
+    func beginDiskImport() {
+        guard !importRunning else {
+            folderMessage = FolderImport.busyNotice
+            return
+        }
+        showsDiskImportPanel = true
+    }
+
+    func importChosenOnDisk(_ urls: [URL]) {
+        showsDiskImportPanel = false
+        guard !urls.isEmpty else { return }
+        guard let folderURL else {
+            folderMessage = "Open a folder to import into."
+            return
+        }
+        importDroppedFiles(urls, into: folderURL)
+    }
+
+    /// Copies dropped photos into the folder that is open. The originals stay where they were.
+    func importDroppedFiles(_ urls: [URL], into directory: URL? = nil) {
+        guard !importRunning else {
+            folderMessage = FolderImport.busyNotice
+            return
+        }
+        guard let directory = directory ?? folderURL else {
+            folderMessage = "Open a folder to import into."
+            return
+        }
+        importRunning = true
+        importGeneration += 1
+        let generation = importGeneration
+        let batch = Array(urls.prefix(FolderDrop.cap))
+        let overflow = urls.count - batch.count
+        let title = directory.lastPathComponent
+        Task {
+            var outcome = FolderDrop.Outcome()
+            if overflow > 0 { outcome.failed += overflow }
+            for (index, url) in batch.enumerated() {
+                guard generation == self.importGeneration else { break }
+                let name = url.lastPathComponent
+                self.importMeter = TouchupMeter(
+                    title: "Copying \(name)",
+                    done: index,
+                    total: batch.count,
+                    fraction: batch.isEmpty ? nil : Double(index) / Double(batch.count)
+                )
+                self.folderMessage = "Copying \(index + 1) of \(batch.count). \(name)"
+                await Task.yield()
+                let step = await Task.detached(priority: .userInitiated) {
+                    FolderDrop.copy(urls: [url], into: directory)
+                }.value
+                FolderDrop.merge(&outcome, step)
+            }
+            guard generation == self.importGeneration else { return }
+            self.importMeter = nil
+            self.importRunning = false
+            let line = FolderDrop.finished(folder: title, outcome: outcome)
+            self.folderMessage = line
+            WorkEngine.shared.record(title: "Import", message: line, failed: outcome.copied.isEmpty && (outcome.failed > 0 || outcome.missingFolder))
+            guard !outcome.copied.isEmpty, self.folderURL == directory else { return }
+            self.reloadFolderListing()
+        }
     }
 
     func setScanSubfolders(_ on: Bool) {
@@ -4083,7 +4220,7 @@ final class EditorModel {
         flattenBusy = true
         touchupMeter = TouchupMeter(title: "Adding this photograph to the library", done: 0, total: 0, fraction: nil)
         Task {
-            // Let the bar draw before the sidecar search and the helper call.
+            // Let the bar draw before the helper call.
             await Task.yield()
             let admitted = await Task.detached {
                 await LibraryFlattenAdmit.record(
@@ -4104,6 +4241,7 @@ final class EditorModel {
                 return
             }
             self.flattenBusy = false
+            self.touchupMeter = nil
             if let admitted {
                 self.catalogAssetUID = admitted.uid
                 self.catalogRelPath = admitted.relativePath
@@ -4116,9 +4254,23 @@ final class EditorModel {
                 self.startFlatten()
                 return
             }
-            self.presentAlert("This photograph could not be added to the library.")
+            self.offerFlattenBesideThePhotograph()
         }
         return true
+    }
+
+    /// The catalog id did not come back. The progress line is already cleared.
+    /// Duplicate still writes the TIFF next to the photograph.
+    private func offerFlattenBesideThePhotograph() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "This photograph could not be added to the library."
+        alert.informativeText = "Duplicate writes a TIFF next to this photograph and leaves these edits in place. It does not add the photograph to the library."
+        alert.addButton(withTitle: "Duplicate")
+        alert.addButton(withTitle: "Cancel")
+        NSCursor.arrow.set()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        startFlattenDuplicate()
     }
 
     /// Warns, then removes the flattened TIFF and every edit.
@@ -6839,7 +6991,8 @@ struct Chrome: View {
                                     retarget: { axis in model.retargetMergePreview(axis: axis) },
                                     merge: { model.commitFolderMergePreview() },
                                     cancel: { model.cancelMergePreview() },
-                                    mergeHDR: { deghost in model.commitFolderHDR(deghost: deghost) }
+                                    mergeHDR: { deghost in model.commitFolderHDR(deghost: deghost) },
+                                    mergePanorama: { model.commitFolderPanorama() }
                                 )
                                 folderColumnRule
                                 BuildPreviewsPanel(
@@ -6945,6 +7098,14 @@ struct Chrome: View {
                                             browser.notice = message
                                         case .ready(let files, let directory, let folder):
                                             browser.mergeHDR(files: files, directory: directory, folder: folder, deghost: deghost)
+                                        }
+                                    },
+                                    mergePanorama: {
+                                        switch browser.panoramaSelection() {
+                                        case .refused(let message):
+                                            browser.notice = message
+                                        case .ready(let files, let directory, let folder):
+                                            browser.mergePanorama(files: files, directory: directory, folder: folder)
                                         }
                                     }
                                 )
@@ -7159,6 +7320,24 @@ struct Chrome: View {
         }) {
             ExportPanel(model: model)
         }
+        .sheet(isPresented: $browser.showsImportPanel) {
+            ImportPanel(
+                destinationTitle: browser.importFolderTitle(),
+                canUseSelectedFolder: browser.canImportIntoSelectedFolder(),
+                offersDateFolders: true,
+                cancel: { browser.showsImportPanel = false },
+                start: { urls, useSelected in browser.importChosen(urls, useSelectedFolder: useSelected) }
+            )
+        }
+        .sheet(isPresented: $model.showsDiskImportPanel) {
+            ImportPanel(
+                destinationTitle: model.folderURL?.path ?? "Open a folder to import into.",
+                canUseSelectedFolder: model.folderURL != nil,
+                offersDateFolders: false,
+                cancel: { model.showsDiskImportPanel = false },
+                start: { urls, _ in model.importChosenOnDisk(urls) }
+            )
+        }
         .sheet(isPresented: $model.showsEditInSetup) {
             EditInSetupPanel(model: model)
         }
@@ -7226,7 +7405,10 @@ struct Chrome: View {
     /// Paste settings, Export, and Print sit at the right of the Folder row, beside the Images and Status tabs.
     private func folderFileButtons(
         enabled: Bool,
+        importing: Bool,
+        importHelp: String,
         paste: @escaping () -> Void,
+        importPhotos: @escaping () -> Void,
         export: @escaping () -> Void,
         printPhotos: @escaping () -> Void
     ) -> some View {
@@ -7236,6 +7418,12 @@ struct Chrome: View {
                 .disabled(!model.hasCopiedSettings || !enabled)
                 .accessibilityIdentifier("Folder paste settings")
                 .help("Applies the copied Tone and Geometry settings to the selected photos, saves them, and rebuilds their previews.")
+            Button("Import") { importPhotos() }
+                .buttonStyle(LibraryPushButtonStyle())
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(importing)
+                .accessibilityIdentifier("Folder import")
+                .help(importHelp)
             Button("Export") { export() }
                 .buttonStyle(LibraryPushButtonStyle())
                 .fixedSize(horizontal: true, vertical: false)
@@ -7859,7 +8047,10 @@ struct Chrome: View {
                 if serverShowsFolder, !browser.isMirror {
                     folderFileButtons(
                         enabled: !browser.rotatableStills(in: serverRotatePool).isEmpty && !model.folderRotateBusy,
+                        importing: browser.importRunning,
+                        importHelp: "Copies photos you choose into the selected folder, or into the date folder for each photo. The original photos stay where they are.",
                         paste: { pasteServerSelection() },
+                        importPhotos: { browser.beginImport() },
                         export: { exportServerSelection() },
                         printPhotos: { printServerSelection() }
                     )
@@ -7982,7 +8173,10 @@ struct Chrome: View {
                 if model.showsFolderGrid {
                     folderFileButtons(
                         enabled: model.canRotateFolderSelection,
+                        importing: model.importRunning,
+                        importHelp: "Copies photos you choose into the folder selected in the folder list. The original photos stay where they are.",
                         paste: { model.pasteFolderSelection() },
+                        importPhotos: { model.beginDiskImport() },
                         export: { model.beginFolderExport(files: model.exportableFolderFiles()) },
                         printPhotos: { model.printFolderFiles(model.exportableFolderFiles()) }
                     )

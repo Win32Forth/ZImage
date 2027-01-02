@@ -178,6 +178,11 @@ final class SaveEditsTests: XCTestCase {
         XCTAssertEqual(record?.digest, "abc")
         XCTAssertEqual(record?.byteSize, 4)
         XCTAssertEqual(fake.posts, 0)
+        XCTAssertEqual(fake.assetQueries.count, 1)
+        XCTAssertTrue(fake.assetQueries[0].contains("limit=1"))
+        XCTAssertTrue(fake.assetQueries[0].contains("path="))
+        XCTAssertTrue(fake.assetQueries[0].contains("Day-2.png"))
+        XCTAssertFalse(fake.assetQueries[0].contains("name="))
     }
 
     func testAdmitRescansTheOneFileWhenTheRowIsMissing() async throws {
@@ -198,6 +203,27 @@ final class SaveEditsTests: XCTestCase {
         let posted = try JSONDecoder().decode(AdmitPost.self, from: fake.body)
         XCTAssertEqual(posted.prefix, "Photos/1964-11-24")
         XCTAssertEqual(posted.paths, ["Photos/1964-11-24/Day-2.png"])
+        XCTAssertEqual(fake.assetQueries.count, 2)
+        XCTAssertTrue(fake.assetQueries.allSatisfy { $0.contains("limit=1") })
+    }
+
+    /// A catalog write can be busy while the helper walks the library. The row from the next read is kept.
+    func testAdmitReadsTheRowAfterABusyRescan() async throws {
+        let fake = AdmitStore(rowOnCall: 2, firstPostBusy: true)
+        let client = HelperClient(credentials: HelperCredentials(host: "127.0.0.1", token: "token-value")) { request in
+            fake.send(request)
+        }
+        let target = try XCTUnwrap(LibraryFlattenAdmit.target(relativePath: "Photos/1964-11-24/Day-2.png"))
+        let record = await LibraryFlattenAdmit.record(
+            client: client,
+            file: URL(fileURLWithPath: "/tmp/Day-2.png"),
+            target: target,
+            digest: "abc",
+            byteSize: 9
+        )
+        XCTAssertEqual(record?.uid, "abc123")
+        XCTAssertEqual(fake.posts, 1)
+        XCTAssertEqual(fake.assetQueries.count, 2)
     }
 }
 
@@ -210,11 +236,14 @@ private final class AdmitStore: @unchecked Sendable {
     private let lock = NSLock()
     private var gets = 0
     private let rowOnCall: Int
+    private let firstPostBusy: Bool
     private(set) var posts = 0
     private(set) var body = Data()
+    private(set) var assetQueries: [String] = []
 
-    init(rowOnCall: Int) {
+    init(rowOnCall: Int, firstPostBusy: Bool = false) {
         self.rowOnCall = rowOnCall
+        self.firstPostBusy = firstPostBusy
     }
 
     func send(_ request: URLRequest) -> HelperResponse {
@@ -224,12 +253,16 @@ private final class AdmitStore: @unchecked Sendable {
         if path == "/v1/folders/rescan-page" {
             posts += 1
             body = request.httpBody ?? Data()
+            if firstPostBusy && posts == 1 {
+                return HelperResponse(status: 503, body: Data(#"{"error":"busy"}"#.utf8))
+            }
             let status = Data(#"{"prefix":"Photos/1964-11-24","runState":"completed","done":1,"total":1,"added":1,"removed":0,"applied":true}"#.utf8)
             return HelperResponse(status: 200, body: status)
         }
         guard path == "/v1/assets" else {
             return HelperResponse(status: 404, body: Data())
         }
+        assetQueries.append(request.url?.query ?? "")
         gets += 1
         if gets < rowOnCall {
             return HelperResponse(status: 200, body: Data(#"{"rows":[],"nextCursor":""}"#.utf8))

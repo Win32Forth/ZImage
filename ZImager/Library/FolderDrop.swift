@@ -15,6 +15,7 @@ nonisolated enum FolderDrop {
         "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "pict", "psd",
         "raf", "arw", "dng", "cr2", "cr3", "nef", "nrw", "orf", "rw2", "pef", "srw",
         "erf", "raw", "rwl", "3fr", "fff", "iiq", "mos", "sr2", "x3f",
+        "hdr", "exr",
         "pdf",
     ]
 
@@ -24,6 +25,42 @@ nonisolated enum FolderDrop {
         var failed = 0
         var already = 0
         var missingFolder = false
+        /// Folders that received a file. The folder tree rereads their parents.
+        var directories: [String] = []
+    }
+
+    static func merge(_ base: inout Outcome, _ step: Outcome) {
+        base.copied.append(contentsOf: step.copied)
+        base.skipped += step.skipped
+        base.failed += step.failed
+        base.already += step.already
+        base.missingFolder = base.missingFolder || step.missingFolder
+        for folder in step.directories where !base.directories.contains(folder) {
+            base.directories.append(folder)
+        }
+    }
+
+    /// Copies into a folder that is already open, such as a Disk folder. The original stays.
+    static func copy(urls: [URL], into directory: URL, fileManager: FileManager = .default) -> Outcome {
+        var outcome = Outcome()
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            outcome.missingFolder = true
+            return outcome
+        }
+        let openedRoot = directory.startAccessingSecurityScopedResource()
+        defer {
+            if openedRoot { directory.stopAccessingSecurityScopedResource() }
+        }
+        var reserved: Set<String> = []
+        let limit = min(urls.count, cap)
+        if urls.count > limit {
+            outcome.failed += urls.count - limit
+        }
+        for url in urls.prefix(limit) {
+            copyFile(url, into: directory, relativeFolder: nil, reserved: &reserved, fileManager: fileManager, outcome: &outcome)
+        }
+        return outcome
     }
 
     static func accepts(_ fileName: String) -> Bool {
@@ -88,9 +125,20 @@ nonisolated enum FolderDrop {
         return urls
     }
 
-    static func copy(urls: [URL], libraryRoot: URL, folder: String, fileManager: FileManager = .default) -> Outcome {
+    static func copy(
+        urls: [URL],
+        libraryRoot: URL,
+        folder: String,
+        createMissing: Bool = false,
+        fileManager: FileManager = .default
+    ) -> Outcome {
         var outcome = Outcome()
-        guard let directory = directoryInsideLibrary(libraryRoot: libraryRoot, folder: folder, fileManager: fileManager) else {
+        guard let directory = directoryInsideLibrary(
+            libraryRoot: libraryRoot,
+            folder: folder,
+            createMissing: createMissing,
+            fileManager: fileManager
+        ) else {
             outcome.missingFolder = true
             return outcome
         }
@@ -104,40 +152,58 @@ nonisolated enum FolderDrop {
             outcome.failed += urls.count - limit
         }
         for url in urls.prefix(limit) {
-            let opened = url.startAccessingSecurityScopedResource()
-            defer {
-                if opened { url.stopAccessingSecurityScopedResource() }
-            }
-            let source = url.standardizedFileURL.resolvingSymlinksInPath()
-            let fileName = source.lastPathComponent
-            guard accepts(fileName) else {
-                outcome.skipped += 1
-                continue
-            }
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-                outcome.failed += 1
-                continue
-            }
-            let same = directory.appendingPathComponent(fileName).standardizedFileURL.resolvingSymlinksInPath()
-            if source.path == same.path {
-                outcome.already += 1
-                continue
-            }
-            guard let claimed = claim(fileName: fileName, in: directory, reserved: &reserved, fileManager: fileManager) else {
-                outcome.failed += 1
-                continue
-            }
-            let destination = directory.appendingPathComponent(claimed)
-            do {
-                try fileManager.copyItem(at: source, to: destination)
-                outcome.copied.append(folder + "/" + claimed)
-            } catch {
-                reserved.remove(claimed.lowercased())
-                outcome.failed += 1
-            }
+            copyFile(url, into: directory, relativeFolder: folder, reserved: &reserved, fileManager: fileManager, outcome: &outcome)
         }
         return outcome
+    }
+
+    private static func copyFile(
+        _ url: URL,
+        into directory: URL,
+        relativeFolder: String?,
+        reserved: inout Set<String>,
+        fileManager: FileManager,
+        outcome: inout Outcome
+    ) {
+        let opened = url.startAccessingSecurityScopedResource()
+        defer {
+            if opened { url.stopAccessingSecurityScopedResource() }
+        }
+        let source = url.standardizedFileURL.resolvingSymlinksInPath()
+        let fileName = source.lastPathComponent
+        guard accepts(fileName) else {
+            outcome.skipped += 1
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            outcome.failed += 1
+            return
+        }
+        let same = directory.appendingPathComponent(fileName).standardizedFileURL.resolvingSymlinksInPath()
+        if source.path == same.path {
+            outcome.already += 1
+            return
+        }
+        guard let claimed = claim(fileName: fileName, in: directory, reserved: &reserved, fileManager: fileManager) else {
+            outcome.failed += 1
+            return
+        }
+        let destination = directory.appendingPathComponent(claimed)
+        do {
+            try fileManager.copyItem(at: source, to: destination)
+            if let relativeFolder {
+                outcome.copied.append(relativeFolder + "/" + claimed)
+                if !outcome.directories.contains(relativeFolder) {
+                    outcome.directories.append(relativeFolder)
+                }
+            } else {
+                outcome.copied.append(claimed)
+            }
+        } catch {
+            reserved.remove(claimed.lowercased())
+            outcome.failed += 1
+        }
     }
 
     private static func claim(
@@ -168,7 +234,12 @@ nonisolated enum FolderDrop {
         return nil
     }
 
-    private static func directoryInsideLibrary(libraryRoot: URL, folder: String, fileManager: FileManager) -> URL? {
+    private static func directoryInsideLibrary(
+        libraryRoot: URL,
+        folder: String,
+        createMissing: Bool,
+        fileManager: FileManager
+    ) -> URL? {
         let parts = folder.split(separator: "/").map(String.init)
         guard parts.first == "Photos", parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }) else {
             return nil
@@ -179,11 +250,18 @@ nonisolated enum FolderDrop {
         for part in parts {
             url = url.appendingPathComponent(part, isDirectory: true)
             var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-                return nil
+            if !fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) {
+                guard createMissing else { return nil }
+                do {
+                    try fileManager.createDirectory(at: url, withIntermediateDirectories: false)
+                } catch {
+                    return nil
+                }
+                isDirectory = true
             }
+            guard isDirectory.boolValue else { return nil }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-            guard resolved.path.hasPrefix(rootPrefix) else { return nil }
+            guard resolved.path == root.path || resolved.path.hasPrefix(rootPrefix) else { return nil }
             url = resolved
         }
         return url
